@@ -993,7 +993,9 @@ window.__ModuleLoader__.load({
       const current = selected || readingRow
       const selectedPage = pages.find(p => p.number === current.number)
       const passage = selectedPage?.rows[current.i]
-      const source = passage?.text || selectedPage?.rows.find(row => row.text)?.text || ''
+      const destination = references?.targets[current.number + '-' + current.i]
+      const source = passage?.text || byId.get(destination?.caption)?.row.text || destination?.label ||
+        selectedPage?.rows.find(row => row.text)?.text || ''
       const isTranslation = selection && !source.includes(selection) && !!doc.translations?.[current.number]?.[current.i]
       const excerpt = isTranslation ? source : selection || source
       const note = () => take({ title: '第 ' + current.number + ' 页摘录', page: current.number,

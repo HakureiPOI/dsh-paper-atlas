@@ -108,3 +108,15 @@ test('plural references share one prefix, while repeated labels stay independent
   assert.deepEqual(marks(en, links['1-0'].en), [['Tables 3–5', '2-2', '2-3', '2-4'], ['Figures 1 and 2', '2-0', '2-1']])
   assert.deepEqual(marks(zh, links['1-1'].zh), [['图 1', '2-0'], ['图 2', '2-1'], ['表 3 至 5', '2-2', '2-3', '2-4']])
 })
+
+test('conflicting native destinations stay unresolved and translated links ignore bare numbers', () => {
+  const text = 'See Figure 1 and [1].'
+  const paper = doc([body(text)], [row('caption', 'Figure 1: Wind')], [body('Something else')])
+  paper.layout.pdfLinks = [{ from: '1-0', label: '1', start: 11, end: 12, page: 3 }]
+  assert.deepEqual(references(paper).links, {})
+  paper.layout.pages[2].rows.push(row('caption', 'Figure 1: Sun'))
+  paper.layout.pdfLinks[0].start = 18
+  paper.layout.pdfLinks[0].end = 19
+  paper.translations = { 1: [{ source: 'en', en: text, zh: '如图 1 所示，见[1]。' }] }
+  assert.deepEqual(references(paper).links, {})
+})
