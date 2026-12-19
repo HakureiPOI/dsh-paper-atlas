@@ -132,7 +132,7 @@ window.__ModuleLoader__.load({
           !compact && ['section', 'equation', 'formal'].includes(target?.kind) && context?.row.kind === 'body' &&
             h(Text, { item: context, model }))
       }
-      function Actions({ item, model, jump, children }) {
+      function Actions({ item, model, jump, pinned }) {
         const target = model.targets[item.id]
         const source = copyOf(item, model).row.text || target?.label || '原图'
         const label = target?.label || '选中段落'
@@ -156,7 +156,7 @@ window.__ModuleLoader__.load({
           btn('复制', copy, { className: 'pa-quiet', title: '复制引用文本' }),
           item.row.crop && icon('copy', '复制原图', () => image(false)),
           item.row.crop && icon('save', '下载原图', () => image(true)),
-          children,
+          !pinned && icon('pin', '固定到参考窗口', () => model.pin(item.id)),
           btn(h(Fragment, null, '跳转', glyph('forward')), jump, { className: 'pa-main', 'aria-label': '跳转至 ' + label }))
       }
 

@@ -1,8 +1,9 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
-  deps: ['./client.history.js', './client.preview.js', './client.index.js'],
+  deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js'],
   factory(require) {
+    const pins = require('./client.pin.js')
     const indexView = require('./client.index.js')
     const previews = require('./client.preview.js')
     const history = require('./client.history.js')
@@ -23,6 +24,7 @@ window.__ModuleLoader__.load({
     const styles = `
     ${previews.styles}
     ${indexView.styles}
+    ${pins.styles}
     .paper-atlas{--ink:light-dark(#1b2c2b,#e6efed);--sub:light-dark(#5b706c,#a7bcb7);--edge:light-dark(#dfe7e4,#364744);--pad:light-dark(#f4f7f6,#253330);--teal:light-dark(#056958,#89dec5);--touch:light-dark(#e2f4ed,#1f423a);--base:light-dark(#fff,#191f21);
       color:var(--ink);background:var(--base);box-sizing:border-box;width:100%;height:100%;min-width:0;overflow:auto;overflow-wrap:anywhere;
       font:14px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px clamp(12px,4%,26px) 42px;text-align:left;scrollbar-width:thin}
@@ -499,6 +501,10 @@ window.__ModuleLoader__.load({
       back: 'M21 12H3m8-8-8 8 8 8', forward: 'M3 12h18m-8-8 8 8-8 8',
       bookmark: 'M6 3h12v18l-6-4-6 4z',
       gallery: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+      pin: 'M14 3l7 7-4 1-4 4-1 5-8-8 5-1 4-4zM8 16l-6 6',
+      dock: 'M3 4h18v16H3zM13 4v16m3-12h2m-2 4h2',
+      float: 'M3 7V4h18v16h-3M3 11h11v9H3z',
+      resize: 'M13 20l7-7M7 20L20 7',
       copy: 'M8 8h12v13H8zM15 5V3H3v13h2',
       list: 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
       link: 'M10 14l4-4m-7 1-2 2a4 4 0 0 0 6 6l2-2m-2-10 2-2a4 4 0 0 1 6 6l-2 2',
@@ -694,6 +700,7 @@ window.__ModuleLoader__.load({
 
     const cards = previews.components({ btn, icon, glyph, typeset, Illustration, saveFile })
     const { Navigator } = indexView.components({ btn, icon, cards, muted })
+    const { Panel: PinPanel } = pins.components({ btn, icon, glyph, cards })
     function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send }) {
       const { paper, layout } = doc
       const pages = layout.pages
@@ -781,10 +788,18 @@ window.__ModuleLoader__.load({
       const references = state.references
       const jump = id => move(byId.get(id))
       const preview = previews.usePreview(active, jump)
+      const pinned = pins.usePins({
+        preserve: () => { resume.current = snapshot() }, flash,
+        closeOverlays: () => {
+          preview.close()
+          if (openOutline) toggle('outline')()
+          reader.current?.focus({ preventScroll: true })
+        },
+      })
       const referenceProps = preview.props
       const model = { byId, targets: references?.targets || {}, math: state.math,
         pages: useMemo(() => new Map(pages.map(p => [p.number, p])), [pages]),
-        fetchPage, expand, flash, ask, jump }
+        fetchPage, expand, flash, ask, jump, pin: pinned.pin }
       const hits = useMemo(() => {
         const k = condensed(needle)
         return !k ? [] : all.filter(({ row, pair }) => condensed(row.text).includes(k) ||
@@ -954,7 +969,7 @@ window.__ModuleLoader__.load({
         }
         if (showText) align(at, 'text', at.i === 0, false, saved)
         setChapter(chapterAt(at)?.id || '')
-      }, [active, mode, wide, zoom, openOutline])
+      }, [active, mode, wide, zoom, openOutline, pinned.side])
       // Keep the same paragraph visible as batches arrive or the line lengths change.
       const lastPair = useRef()
       useLayoutEffect(() => {
@@ -1126,6 +1141,7 @@ window.__ModuleLoader__.load({
         status && h('div', { className: 'pa-options pa-progress', role: 'status' }, status),
         detail && h(Detail, { detail, close: () => expand(null) }),
         h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text),
+          pinned.current && h(PinPanel, { api: pinned, model }),
           preview.preview && h(cards.Preview, { api: preview, model })),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
@@ -1141,6 +1157,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'pa-extra pa-muted pa-now' }, selection ? '已选 ' + selection.length + ' 字' :
             chapterItem ? titleOf(chapterItem) : showPDF ? '点击原文定位段落' : '选中文字后追问'),
           actions(mode === 'pair' && icon('link', '同步滚动', toggleSync, { 'aria-pressed': linked }),
+            icon('pin', '固定当前段落', () => pinned.pin(current.number + '-' + current.i), { disabled: !passage }),
             btn(h(Fragment, null, glyph('ask'), '追问'), followUp,
               { className: 'pa-quiet', 'aria-label': '加入追问', title: '加入追问', disabled: !source }),
             btn(h(Fragment, null, glyph('note'), '摘录'), note, { className: 'pa-quiet', 'aria-label': '摘录到笔记', title: '摘录到笔记', disabled: !source }))))

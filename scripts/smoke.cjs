@@ -242,7 +242,7 @@ async function run() {
         copyFileSync(join(output, file), join(process.env.PAPER_ATLAS_EXAMPLES, file))
       }
     }
-    console.log('DSH Web 连续滚动、跨页翻译、段落高亮、原图、大纲、双语切换、专注阅读、自测、自动记录和离线导出通过。')
+    console.log('DSH Web 连续阅读、翻译、记录、离线导出、历史、书签、引用、预览、图表导航和固定窗口通过。')
   } catch (error) {
     const tab = browser.contexts()[0]?.pages()[0]
     if (tab) {
