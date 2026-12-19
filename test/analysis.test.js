@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzePaper, analyzeTurn, extractPaper, extractTurn } from '../lib/analysis.js'
+import { analyzePaper, analyzeTurn, extractPaper, extractTurn, requestCompletion, requestCompletionResult } from '../lib/analysis.js'
 
 const paper = {
   title: '示例论文',
@@ -62,6 +62,16 @@ test('bounds large papers and samples through the last page', async () => {
   await analyzePaper(ctx, 'live', { ...paper, pages })
   assert.ok(ctx.options.messages[0].content[0].text.length < 40000)
   assert.equal(input(ctx).pages.at(-1).number, 150)
+})
+
+test('only the opt-in translation API can salvage an explicitly length-limited stream', async () => {
+  const text = '{"translations":[{"id":0,"text":"第一。"},'
+  const run = (complete, finish) => complete(host(text, finish), 'live', { maxTokens: 512 }, '', {}, AbortSignal.timeout(1000))
+  assert.deepEqual(await run(requestCompletionResult, 'max-tokens'), { text, truncated: true })
+  assert.equal(await run(requestCompletion, 'stop'), text)
+  await assert.rejects(run(requestCompletion, 'max-tokens'), /incomplete stream/)
+  await assert.rejects(run(requestCompletionResult, null), /missing finish/)
+  await assert.rejects(run(requestCompletionResult, 'error'), /incomplete stream/)
 })
 
 test('drops fabricated quotes, invalid steps and invalid quiz items, caps valid exercises', async () => {

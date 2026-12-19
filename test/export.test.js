@@ -328,3 +328,71 @@ test('cropped PNGs work without full-page data and never duplicate an available 
   assert.ok(both.includes(pagePng))
   assert.ok(!both.includes(png))
 })
+
+test('equations and algorithms use original crops at text scale, with optional copyable source', () => {
+  const doc = structured()
+  const page = doc.layout.pages[0]
+  page.aspect = .5
+  page.rows[3].boxes = [{ h: .01 }, { h: .024 }, { h: .01 }]
+  page.rows.push(
+    { kind: 'equation', text: 'a = b', crop: { x: .25, y: .25, w: .25, h: .125 } },
+    { kind: 'algorithm', text: 'if x < 2:\n    return x', crop: { x: .5, y: .5, w: .5, h: .25 } },
+  )
+  doc.translations[1][7] = { source: 'en', en: 'a = b', zh: '错误译文' }
+  const figureImages = { '1:7': png, '1:8': pagePng }
+  const text = renderHtml(doc, { pageImages: { 1: pagePng }, figureImages })
+  assert.equal(text.match(/data:image\/png;base64,/g).length, 1)
+  assert.equal(text.match(/<use href="#sheet-1"/g).length, 4)
+  assert.match(text, /max-width:min\(25px,12\.50em\)"[^>]+aria-label="放大第 1 页公式"/)
+  assert.match(text, /max-width:min\(80px,40\.00em\)"[^>]+aria-label="放大第 1 页图表"/)
+  assert.match(text, /viewBox="25 50 25 25"/)
+  assert.match(text, /<figcaption>伪代码<button[^>]+data-copy/)
+  assert.match(text, /<details><summary>查看提取文本.*?<\/summary><pre><code>if x &lt; 2:\n    return x<\/code>/)
+  assert.doesNotMatch(text, /错误译文|part-1-[78]|<math\b/)
+  const cropped = renderHtml(doc, { figureImages })
+  assert.match(cropped, /data-title="第 1 页伪代码">\s*<img[^>]+src="data:image\/png;base64,/)
+  assert.match(cropped, /<dialog id="zoom"/)
+  assert.equal(cropped.match(/data:image\/png;base64,/g).length, 2)
+})
+
+test('technical text retains indentation without photos, inline parsing, translation or headings', () => {
+  const doc = structured()
+  doc.layout.pages = [{ number: 1, rows: [
+    { kind: 'formal', text: '<word> ::= "a"\n         | <word> "b"' },
+    { kind: 'algorithm', text: 'if x:\n    \n\treturn $x$' },
+    { kind: 'code', text: '</code><script>run()</script>', crop: { w: '1em" onload="' } },
+    { kind: 'equation', text: 'Σ i\n  n', crop: { x: .9, y: 0, w: .5, h: .25 } },
+  ] }]
+  doc.translations = { 1: [{ source: 'en', en: doc.layout.pages[0].rows[0].text, zh: '翻译后的语法' }] }
+  const text = renderHtml(doc)
+  assert.equal(text.match(/<figure class="technical">/g).length, 4)
+  assert.equal(text.match(/<button[^>]+data-copy/g).length, 4)
+  assert.match(text, /<pre><code>&lt;word&gt; ::= &quot;a&quot;\n         \| &lt;word&gt; &quot;b&quot;<\/code>/)
+  assert.match(text, /<pre><code>if x:\n    \n\treturn \$x\$<\/code>/)
+  assert.match(text, /<pre><code>&lt;\/code&gt;&lt;script&gt;run\(\)&lt;\/script&gt;<\/code>/)
+  assert.match(text, /<pre><code>Σ i\n  n<\/code>/)
+  assert.doesNotMatch(text, /翻译后的语法|<script>run|<math\b|<img\b|<dialog\b|onload=|id="outline"|data-lang="/)
+})
+
+test('explicit TeX renders offline in prose and standalone equations with safe source fallbacks', () => {
+  const doc = structured()
+  doc.layout.pages[0].rows[3].text = 'Given $a_1$ and \\(x^2\\) < 3.'
+  doc.translations[1][3] = { source: 'en', en: doc.layout.pages[0].rows[3].text, zh: '给定 $a_1$。' }
+  doc.layout.pages[0].rows.push(
+    { kind: 'equation', text: '$$\\frac{a}{b}$$' },
+    { kind: 'equation', tex: true, text: '\\sqrt{x}' },
+    { kind: 'equation', text: '\\frac{c}{d}' },
+    { kind: 'equation', tex: true, text: '\\href{https://example.org}{x}<script>' },
+  )
+  doc.notes[0].body = '取 $r^2$。'
+  const text = renderHtml(doc)
+  assert.equal(text.match(/<math\b/g).length, 6)
+  assert.equal(text.match(/<msub>/g).length, 2)
+  assert.match(text, /<mfrac><mi>a<\/mi><mi>b<\/mi><\/mfrac>/)
+  assert.match(text, /<msqrt>.*?<mi>x<\/mi>.*?<\/msqrt>/)
+  assert.match(text, /<pre><code>\\frac\{c\}\{d\}<\/code>/)
+  assert.match(text, /<summary>查看公式源码<\/summary><pre><code>\$\$\\frac\{a\}\{b\}\$\$/)
+  assert.match(text, /<pre><code>\\href.*?&lt;script&gt;<\/code>/)
+  assert.doesNotMatch(text, /href="https:\/\/example|<script src=|<link\b/)
+  assert.equal(text.match(/<script>/g).length, 1)
+})

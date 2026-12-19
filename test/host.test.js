@@ -623,6 +623,70 @@ test('pause, model disable and paper switches prevent stale document translation
   assert.equal(calls.length, 3)
 })
 
+test('a partial first batch survives closing the reader and retries only the remaining source', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const { id: paper } = (await api('open', bilingualArticle)).doc.paper
+  const calls = translationCalls(ctx)
+  await api('settings', { ai: true })
+  await api('translate-article', { paper })
+  await setImmediate()
+  calls[0].respond([pairs[0].zh, pairs[1].en])
+  await setImmediate()
+  const pending = await api('state')
+  assert.equal(pending.translation.done, 0)
+  assert.equal(pending.translation.partial, true)
+  assert.deepEqual(pending.doc.translations[1], pairs)
+  assert.deepEqual(calls[1].input.segments.map(s => s.text), ['A second page.'])
+  calls[1].respond([])
+  await setImmediate()
+  const failed = await api('state')
+  assert.match(failed.translation.error, /1 段未完成/)
+  assert.ok(!failed.doc.translated)
+  reopen()
+  assert.deepEqual((await api('state')).doc.translations[1], pairs)
+  await api('translate-article', { paper })
+  await setImmediate()
+  assert.deepEqual(calls[2].input.segments, [{ id: 0, target: 'zh', text: 'A second page.' }])
+  calls[2].respond(['第二页。'])
+  await setImmediate()
+  assert.equal((await api('state')).doc.translated, true)
+})
+
+test('0.3 layouts upgrade from saved bytes on reopen or re-import and export all original crops', withPdf, async t => {
+  const { api, home, reopen } = mount(t)
+  const data = readFileSync(new URL('../scripts/fixture/technical.pdf', import.meta.url)).toString('base64')
+  const input = { kind: 'pdf', name: 'technical.pdf', data, ai: false }
+  const { doc } = await api('open', input)
+  const paper = doc.paper.id
+  await api('save', { paper, title: '第一条', body: '复习', page: 1 })
+  const root = join(home, 'paper-atlas')
+  const dir = join(root, readdirSync(root)[0], paper)
+  const file = join(dir, 'state.json')
+  const old = JSON.parse(readFileSync(file, 'utf8'))
+  old.layout = { schema: 1, geometry: true, pages: [] }
+  old.translated = true
+  old.translations = { 1: [{ source: 'en', en: doc.paper.title, zh: '观测降雨' }] }
+  for (const action of ['state', 'open']) {
+    writeFileSync(file, JSON.stringify(old))
+    reopen()
+    const { doc: upgraded } = await api(action, action === 'open' ? input : {})
+    assert.equal(upgraded.layout.schema, 2)
+    assert.equal(upgraded.notes[0].body, '复习')
+    assert.equal(upgraded.translations[1][0].zh, '观测降雨')
+    assert.ok(!upgraded.translated)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'translations.v0.3.json'), 'utf8')), old.translations)
+    const [first, last] = upgraded.layout.pages
+    assert.deepEqual(first.rows.filter(r => r.crop).map(r => r.kind), ['equation', 'algorithm', 'formal'])
+    assert.deepEqual(last.rows.filter(r => r.crop).map(r => r.kind), ['figure', 'formal', 'figure'])
+    const table = last.rows.findLast(r => r.kind === 'figure')
+    const heading = last.rows.find(r => r.text === 'Concluding remarks')
+    assert.equal(heading.kind, 'heading')
+    assert.ok(heading.boxes[0].y > table.crop.y + table.crop.h)
+  }
+  const { content } = await api('export', { paper, format: 'html', includeFigures: true })
+  assert.equal(content.match(/data:image\/png;base64,/g).length, 6)
+})
+
 test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not by ordinal', withPdf, async t => {
   const { api, home, reopen } = mount(t)
   const input = { kind: 'pdf', name: 'lesson.pdf', data: lesson.toString('base64'), ai: false }

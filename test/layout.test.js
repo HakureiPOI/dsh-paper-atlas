@@ -135,3 +135,32 @@ test('very long paragraphs stay intact and a figure reference mid-paragraph is n
   assert.match(rows[0].text, /Figure 3\./)
   assert.ok(rows[1].boxes[0].y > rows[0].boxes.at(-1).y)
 })
+
+test('short cap heights can mark section numbers, while decimals and paragraph tails are not headings', async t => {
+  mockLayout(t, [[
+    [[42, 110, '3.2', 6]], [[70, 110, 'Weighted observations', 6]],
+    [[42, 131, 'A series of observations is collected separately for each month.'],
+      [42, 143, '0.78 and 0.81 are the resulting values in this final'],
+      [42, 155, 'evaluation.']],
+    [[42, 670, '9', 6]], [[60, 670, 'Summary and future directions', 6]],
+    [[42, 695, 'We aim to compare several stations over a much longer period.']],
+  ]])
+  const [{ rows }] = await pdfLayout(pdf, 1)
+  assert.deepEqual(rows.filter(r => r.kind === 'heading').map(r => r.text),
+    ['3.2 Weighted observations', '9 Summary and future directions'])
+  assert.match(rows[1].text, /0\.78 and 0\.81/)
+})
+
+test('a clipped figure label overprinted on prose does not form a new paragraph', async t => {
+  mockLayout(t, [[
+    [[42, 170, 'Figure 1: Sample distribution.']],
+    [[42, 206, 'The observations were noted at neighboring stations in spring.'],
+      [42, 219, 'We examine how long it took the instruments to give a reading.']],
+    [[115, 207, 'D , D , …, D', 8]],
+    [[42, 252, 'The range A, B, …, Z is recorded in the paper as well.']],
+  ]], [[[40, 70, 450, 80]]])
+  const [{ rows }] = await pdfLayout(pdf, 1)
+  const body = rows.map(r => r.text).join(' ')
+  assert.doesNotMatch(body, /D , D/)
+  assert.match(body, /A, B, …, Z/)
+})

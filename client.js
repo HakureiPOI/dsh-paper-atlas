@@ -194,9 +194,23 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-reading .pa-para.is-meta{margin-block:.2em;text-align:left}
     .paper-atlas .pa-reading .pa-para.is-caption p{line-height:1.6;padding:0;border:none}
     .paper-atlas .pa-reading .pa-para.is-figure{padding-block:0;margin-block:1.2em .25em}
-    .paper-atlas .pa-figure{display:block;margin:0}
-    .paper-atlas .pa-figure button{display:block;border:1px solid var(--edge);position:relative;overflow:hidden;background:white;width:100%;border-radius:4px;padding:0;text-align:center;cursor:zoom-in;color:#50615e}
-    .paper-atlas .pa-figure img{position:absolute;max-width:none;max-height:none;pointer-events:none}
+    .paper-atlas .pa-figure{display:block;margin:0 auto}
+    .paper-atlas .pa-figure .pa-crop,.paper-atlas .pa-detail .pa-crop{display:block;position:relative;overflow:hidden;background:white;width:100%;border:0;border-radius:3px;padding:0;text-align:center;cursor:zoom-in;color:#50615e}
+    .paper-atlas .pa-crop img{position:absolute;max-width:none;max-height:none;pointer-events:none}
+    .paper-atlas .pa-technical{border:1px solid var(--edge);background:var(--base);border-radius:7px;overflow:hidden;cursor:default}
+    .paper-atlas .pa-technical .pa-figure{max-width:100%;padding:.65em;background:#fff}
+    .paper-atlas .pa-legend,.paper-atlas .pa-detail .pa-bar{font:500 12px/1.5 system-ui;color:var(--sub);display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:5px 12px;background:var(--pad)}
+    .paper-atlas .pa-legend strong,.paper-atlas .pa-detail strong{color:var(--teal);margin-right:auto}
+    .paper-atlas .pa-legend .pa-link{font-size:12px}
+    .paper-atlas .pa-technical pre{font:normal .83em/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;padding:.85em 1em;margin:0;white-space:pre;tab-size:4;user-select:text;cursor:text}
+    .paper-atlas .pa-technical summary{font:12px/1.5 system-ui;padding:7px 12px;color:var(--sub);cursor:pointer}
+    .paper-atlas .pa-technical summary:hover{color:var(--teal)}
+    .paper-atlas .pa-math{display:inline-block;vertical-align:middle;line-height:normal;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.15em 0}
+    .paper-atlas .pa-technical .pa-math,.paper-atlas .pa-math:has(math[display=block]){display:block;padding:.85em;text-align:center}
+    .paper-atlas dialog.pa-detail{width:min(94vw,1350px);max-width:100%;padding:0;border:none;margin:auto;border-radius:10px;overflow:hidden;color:var(--ink);background:var(--base);box-shadow:0 10px 48px #0004}
+    .paper-atlas .pa-detail::backdrop{background:#081615ab}
+    .paper-atlas .pa-detail .pa-scroll{overflow:auto;overscroll-behavior:contain;max-height:80vh;padding:14px;background:white}
+    .paper-atlas .pa-detail .pa-crop{margin:auto;cursor:default}
     .paper-atlas .pa-progress{font-size:12px;background:var(--pad);padding-block:5px;justify-content:flex-start;gap:10px;color:var(--sub)}
     .paper-atlas .pa-progress .pa-link{margin-left:auto}
     .paper-atlas .pa-outline{position:absolute;z-index:3;inset:0 auto 0 0;background:var(--base);width:min(340px,92%);padding:0 13px 24px;overflow:auto;overscroll-behavior:contain;border-right:1px solid var(--edge);box-shadow:8px 0 24px #0c27160e;scrollbar-width:thin}
@@ -383,7 +397,12 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => {
         if (!expanded) return
-        const escape = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWide() } }
+        const escape = e => {
+          if (e.key !== 'Escape' || root.current?.querySelector('dialog[open]')) return
+          e.preventDefault()
+          e.stopPropagation()
+          closeWide()
+        }
         const focus = setInterval(() => { if (!visible()) closeWide() }, 250)
         document.addEventListener('keydown', escape, true)
         return () => { clearInterval(focus); document.removeEventListener('keydown', escape, true) }
@@ -544,15 +563,73 @@ window.__ModuleLoader__.load({
             : '第 ' + page.number + ' 页'))
     }
 
-    function Illustration({ page, crop, fetchPage, view }) {
+    // Only the host's freshly typeset MathML goes into the math container.
+    // Prose, code and unsupported expressions always remain React text nodes.
+    function typeset(text, math, query) {
+      if (!math || !Object.hasOwn(math, text)) return highlighted(text, query)
+      return math[text].map((part, i) => part.html
+        ? h('span', { key: i, className: 'pa-math', title: part.text, dangerouslySetInnerHTML: { __html: part.html } })
+        : h(Fragment, { key: i }, highlighted(part.text, query)))
+    }
+    const blockLabels = { figure: '图表', equation: '公式', algorithm: '伪代码', formal: '形式化语言', code: '代码' }
+
+    function cropImage({ image, crop, label }) {
+      const { x, y, w, h: height } = crop
+      return h('img', { src: image, alt: label, draggable: false,
+        style: { left: -100 * x / w + '%', top: -100 * y / height + '%', width: 100 / w + '%', height: 100 / height + '%' } })
+    }
+
+    function Detail({ detail, close }) {
+      const ref = useRef()
+      const [scale, change] = useState(100)
+      useLayoutEffect(() => { ref.current.showModal() }, [])
+      return h('dialog', { ref, className: 'pa-detail', 'aria-label': detail.label, onClose: close,
+        onClick: e => { if (e.target === ref.current) ref.current.close() } },
+        h('div', { className: 'pa-bar' }, h('strong', null, detail.label),
+          actions(icon('minus', '缩小', () => change(Math.max(50, scale - 25)), { disabled: scale <= 50 }),
+            btn(scale + '%', () => change(100), { className: 'pa-quiet', title: '适应窗口' }),
+            icon('plus', '放大', () => change(Math.min(400, scale + 25)), { disabled: scale >= 400 }),
+            icon('close', '关闭大图', () => ref.current.close()))),
+        h('div', { className: 'pa-scroll' }, h('div', { className: 'pa-crop',
+          style: { width: scale + '%', maxWidth: 75 * detail.ratio * scale / 100 + 'vh', aspectRatio: detail.ratio } }, cropImage(detail))))
+    }
+
+    function Illustration({ page, row, fetchPage, expand }) {
       const ref = useRef()
       const [asset, retry] = usePageImage(ref, page.number, fetchPage)
-      const { x, y, w, h: height } = crop
-      return h('figure', { ref, className: 'pa-figure' },
-        btn(asset?.image ? h('img', { src: asset.image, alt: '第 ' + page.number + ' 页原图',
-          style: { left: -100 * x / w + '%', top: -100 * y / height + '%', width: 100 / w + '%', height: 100 / height + '%' } })
-          : asset?.error ? '图片加载失败，点击重试' : '正在加载原图…', asset?.error ? retry : view,
-        { style: { aspectRatio: page.aspect * w / height }, title: '在原版中查看图表', 'aria-label': '在原版中查看图表' }))
+      const { crop, kind } = row
+      const label = '第 ' + page.number + ' 页' + blockLabels[kind]
+      const ratio = page.aspect * crop.w / crop.h
+      const detail = { label, crop, ratio, image: asset?.image }
+      const title = asset?.error ? '图片加载失败，点击重试' : '放大' + label
+      // Size small equations to the surrounding type. Tables and algorithms
+      // tend to use finer print, so let them take more of the column.
+      const width = useMemo(() => {
+        const sizes = page.rows.flatMap(r => r.kind === 'body' ? (r.boxes || []).map(b => b.h) : [])
+          .filter(v => v > .004 && v < .035).sort((a, b) => a - b)
+        const em = sizes[Math.floor(sizes.length / 2)] || .013
+        const large = ['figure', 'algorithm', 'code'].includes(kind)
+        return Math.max(10, crop.w * page.aspect / em * (large ? 1.15 : 1))
+      }, [page, kind, crop])
+      return h('figure', { ref, className: 'pa-figure', style: { width: 'min(100%, ' + width + 'em)' } },
+        btn(asset?.image ? cropImage(detail) : asset?.error ? title : '正在加载原图…',
+          asset?.error ? retry : () => expand(detail),
+          { className: 'pa-crop', disabled: !asset, style: { aspectRatio: ratio }, title, 'aria-label': title }))
+    }
+
+    function Technical({ row, children, view, math, query }) {
+      const [copied, setCopied] = useState('')
+      const typesetMath = row.kind === 'equation' && !row.crop && math && Object.hasOwn(math, row.text)
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(row.text); setCopied('已复制') }
+        catch { setCopied('请选中文本复制') }
+      }
+      const source = h('pre', null, h('code', null, highlighted(row.text, query)))
+      return h('div', { className: 'pa-technical' },
+        h('div', { className: 'pa-legend' }, h('strong', null, blockLabels[row.kind]),
+          row.crop && tag('定位原版', view), tag(copied || (typesetMath ? '复制源码' : '复制文本'), copy)),
+        children, typesetMath && typeset(row.text, math, query),
+        children || typesetMath ? h('details', null, h('summary', null, typesetMath ? '查看公式源码' : '查看提取文本（以原图为准）'), source) : source)
     }
 
     // Search among real layout positions. Large documents do not require a
@@ -584,6 +661,7 @@ window.__ModuleLoader__.load({
       const [quote, setQuote] = useState('')
       const [selected, select] = useState(null)
       const [selection, selectText] = useState('')
+      const [detail, expand] = useState(null)
       const [linked, link] = useState(() => preference('linked', true))
       const [chapter, setChapter] = useState('')
       const sheet = useRef(), textView = useRef(), guard = useRef({}), scrollFrame = useRef(0), outlineRef = useRef()
@@ -776,7 +854,7 @@ window.__ModuleLoader__.load({
       }
       function capture(event) {
         const item = event.target.closest('[data-row]')
-        if (!item || event.target.closest('button')) return
+        if (!item || event.target.closest('button,summary')) return
         const range = event.currentTarget.ownerDocument.getSelection()
         const text = range && !range.isCollapsed && event.currentTarget.contains(range.anchorNode) &&
           event.currentTarget.contains(range.focusNode) ? range.toString().trim().slice(0, 2500) : ''
@@ -809,17 +887,19 @@ window.__ModuleLoader__.load({
         const shared = { key: i, 'data-row': i, className: 'pa-para is-' + kind +
           (kind === 'heading' ? ' level-' + (row.level || 1) : '') +
           (selected?.number === p.number && selected.i === i ? ' is-current' : '') }
-        if (kind === 'figure') return row.crop && paper.pdf && h('div', shared, h(Illustration, {
-          page: p, crop: row.crop, fetchPage, view: () => viewPage(p, i, 'text'),
-        }))
+        if (Object.hasOwn(blockLabels, kind)) {
+          const graphic = row.crop && paper.pdf && h(Illustration, { page: p, row, fetchPage, expand })
+          return h('div', shared, kind === 'figure' ? graphic :
+            h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
+        }
         const pair = doc.translations?.[p.number]?.[i]
         const main = pair && language !== 'both' ? language : row.source
         const second = main === 'en' ? 'zh' : 'en'
         const heading = kind === 'title' ? 'h1' : kind === 'heading' ? 'h' + ((row.level || 1) + 1) : 'p'
         return h('div', shared,
-          h(heading, { lang: main }, highlighted(pair?.[main] || row.text, query)),
+          h(heading, { lang: main }, typeset(pair?.[main] || row.text, state.math, query)),
           language === 'both' && pair && pair[main] !== pair[second] &&
-            h('p', { lang: second, className: 'pa-translation' }, highlighted(pair[second], query)))
+            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, query)))
       }
       const viewport = showPDF && h('div', { className: 'pa-paper-view', ref: sheet, tabIndex: 0, 'aria-label': 'PDF 原版',
         onScroll: () => sync('pdf') },
@@ -846,7 +926,7 @@ window.__ModuleLoader__.load({
           ...pages.map(p => btn('第 ' + p.number + ' 页', () => { locate(p.number); show('') },
             { key: p.number, className: 'pa-toc-item' }))))
       const status = progress?.status === 'running' ?
-        h(Fragment, null, h('span', { className: 'pa-dot is-on' }), progress.total > 1 ?
+        h(Fragment, null, h('span', { className: 'pa-dot is-on' }), progress.partial ? '已保存对齐的译文，正在补译缺失段落…' : progress.total > 1 ?
           '连续翻译中 · 已完成 ' + progress.done + ' / ' + progress.total + ' 批' : '正在翻译全文…',
           tag('暂停', () => send({ action: 'pause-translation', paper: paper.id })))
         : need && (!state.ai ? h(Fragment, null, '全文翻译将使用会话模型，可能产生费用。',
@@ -859,7 +939,7 @@ window.__ModuleLoader__.load({
       const chapterItem = outline.find(o => o.id === chapter)
       return h('section', { className: 'pa-reader', hidden: !active, style: { '--reading-size': size + 'px' },
         onKeyDown: e => {
-          if (e.target.closest('button,select,input,textarea') || e.altKey || e.metaKey || e.ctrlKey) return
+          if (e.target.closest('button,select,input,textarea,dialog') || e.altKey || e.metaKey || e.ctrlKey) return
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             const next = pages[index + (e.key === 'ArrowLeft' ? -1 : 1)]
             if (next) { e.preventDefault(); locate(next.number) }
@@ -887,6 +967,7 @@ window.__ModuleLoader__.load({
           paper.pdf && btn('下载原 PDF', original, { className: 'pa-quiet' }),
           icon('close', '关闭阅读设置', () => show(''))),
         status && h('div', { className: 'pa-options pa-progress', role: 'status' }, status),
+        detail && h(Detail, { detail, close: () => expand(null) }),
         h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text)),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
@@ -915,7 +996,7 @@ window.__ModuleLoader__.load({
       const [includeImages, withImages] = useState(false)
       const [includeFigures, withFigures] = useState(true)
       const [exporting, setExporting] = useState(false)
-      const figures = doc.layout.pages.reduce((n, p) => n + p.rows.filter(r => r.kind === 'figure').length, 0)
+      const figures = doc.layout.pages.reduce((n, p) => n + p.rows.filter(r => r.crop).length, 0)
       const [rank, setRank] = useState(8)
       const [draft, edit] = useState(null)
       const [removeId, remove] = useState('')
@@ -1003,7 +1084,7 @@ window.__ModuleLoader__.load({
               btn('取消', () => remove(''))))),
           h('div', { className: 'pa-box' }, h('strong', null, '保存副本'),
             muted('包含导读和笔记正文，可能含问答摘录。HTML 还包含论文文字和已翻译的段落。'),
-            figures > 0 && tick('HTML 内嵌全文图表（' + figures + ' 处原图）', includeFigures, withFigures),
+            figures > 0 && tick('HTML 内嵌图表、公式和代码等原图（' + figures + ' 处）', includeFigures, withFigures),
             paper.pdf && tick('HTML 附上本次最近查看的 PDF 页图（最多 6 页）', includeImages, withImages),
             tick('附上记录的问答原文', includeTranscript, include),
             line(btn('下载 Markdown', () => download('md')), btn(exporting ? '正在生成 HTML…' : '下载 HTML', () => download('html'), { disabled: exporting })),
