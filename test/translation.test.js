@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { paragraphs, sourceLanguage, translatePage } from '../lib/translation.js'
+import { paragraphs, sourceLanguage, translateArticle, translatePage } from '../lib/translation.js'
 
 const paper = { title: '演示', source: 'private/path.pdf', pages: [{ number: 4, text: '这一页没有请求翻译' }] }
 const translate = (ctx, segments, signal) => translatePage(ctx, 'current', paper, 3, segments, signal)
@@ -150,4 +150,173 @@ test('cancelling a pending provider call releases the caller and skips subsequen
   await assert.rejects(pending, { name: 'AbortError' })
   assert.ok(signal.aborted)
   await assert.rejects(translate(ctx, ['测试'], AbortSignal.abort()), { name: 'AbortError' })
+})
+
+const article = (ctx, pages, options) => translateArticle(ctx, 'current', paper, pages, options)
+const translated = segments => segments.map(({ id, target }) => ({ id, text: target === 'zh' ? '中文译文 ' + id : 'English ' + id }))
+
+test('a short article crosses page and chapter boundaries in one request, skipping metadata and diagrams', async () => {
+  const ctx = host(translated)
+  const progress = []
+  const pages = [
+    { number: 1, rows: [
+      { text: 'The paper', kind: 'title' }, { text: 'Conference, 2026', kind: 'meta' },
+      { text: '1 Introduction', kind: 'heading', level: 1 }, { text: 'A sentence that spans', kind: 'body' },
+    ] },
+    { number: 2, rows: [
+      { text: 'two different pages.', kind: 'body' }, { text: 'Never translate the graph internals.', kind: 'figure' },
+      { text: 'Figure 1. An example.', kind: 'caption' }, { text: 'r = 1', kind: 'body' }, { text: '' },
+    ] },
+    { number: 5, rows: [
+      { text: '2 方法', kind: 'heading', level: 1 }, { text: '第二章内容。' },
+    ] },
+  ]
+  const result = await article(ctx, pages, { onProgress: value => progress.push(value) })
+  assert.equal(ctx.requests.length, 1)
+  const [{ input }] = ctx.requests
+  assert.equal(input.outline, '1 Introduction\n2 方法')
+  assert.deepEqual(input.segments.map(row => row.text), ['The paper', '1 Introduction', 'A sentence that spans',
+    'two different pages.', 'Figure 1. An example.', '2 方法', '第二章内容。'])
+  assert.doesNotMatch(JSON.stringify(input), /Conference|graph internals|r = 1|private|这一页没有请求翻译/)
+  assert.deepEqual(progress.map(({ done, total }) => [done, total]), [[0, 1], [1, 1]])
+  assert.equal(progress[0].translations[1][0], null)
+  assert.equal(result[1][1].zh, 'Conference, 2026')
+  assert.equal(result[2][1].en, result[2][1].zh)
+  assert.equal(result[1][3].zh, '中文译文 2')
+  assert.equal(result[2][0].zh, '中文译文 3')
+  assert.equal(result[5][1].en, 'English 6')
+  assert.deepEqual(result, progress[1].translations)
+})
+
+function chapterPages() {
+  const prose = 'We repeatedly apply rank updates to the matrix. '.repeat(72)
+  return ['1 Introduction', '2 Results'].map((text, i) => ({
+    number: i + 1,
+    rows: [{ kind: 'heading', text, level: 1 }, { kind: 'body', text: prose + i },
+      { kind: 'heading', text: (i + 1) + '.1 Example', level: 2 }, { kind: 'body', text: prose + i + '.' }],
+  }))
+}
+
+function chapterHost(reply) {
+  const ctx = host(reply ?? translated)
+  ctx.llm.resolveModelInfo = async (provider, model) => {
+    assert.equal(provider, 'test')
+    assert.equal(model, 'chosen')
+    return { context: { contextWindow: 16384 }, defaultMaxTokens: 5200 }
+  }
+  return ctx
+}
+
+test('large articles respect chapter boundaries, carry context and share grounded terms at no extra cost', async () => {
+  const ctx = chapterHost(segments => JSON.stringify({
+    translations: segments.map(({ id }) => ({ id, text: '矩阵译文 ' + id })),
+    terms: [{ en: 'matrix', zh: '矩阵' }, { en: 'unused', zh: '不存在' }],
+  }))
+  const pages = chapterPages()
+  const progress = []
+  const result = await article(ctx, pages, { onProgress: value => progress.push(value) })
+  assert.equal(ctx.requests.length, 2)
+  assert.deepEqual(ctx.requests.map(r => r.input.section), ['1 Introduction', '2 Results'])
+  assert.deepEqual(ctx.requests.map(r => r.input.segments.length), [4, 4])
+  assert.ok(ctx.requests.every(r => r.route.maxTokens <= 5200))
+  const { input } = ctx.requests[1]
+  assert.deepEqual(input.terms, [{ en: 'matrix', zh: '矩阵' }])
+  assert.equal(input.previous.at(-1).zh, result[1][3].zh)
+  assert.ok(result[1][3].en.endsWith(input.previous.at(-1).en))
+  assert.deepEqual(progress.map(s => [s.done, s.total]), [[0, 2], [1, 2], [2, 2]])
+  assert.equal(progress[1].translations[2][0], null)
+  assert.equal(result[2][0].zh, '矩阵译文 0')
+})
+
+test('resuming after cancellation reuses only identical rows, including preceding context', async () => {
+  const controller = new AbortController()
+  const pages = chapterPages()
+  const ctx = chapterHost()
+  let saved
+  await assert.rejects(article(ctx, pages, {
+    signal: controller.signal,
+    onProgress: ({ done, translations }) => {
+      saved = translations
+      if (done === 1) controller.abort()
+    },
+  }), { name: 'AbortError' })
+  assert.equal(ctx.requests.length, 1)
+  assert.equal(saved[1][0].zh, '中文译文 0')
+  assert.equal(saved[2][0], null)
+  const next = chapterHost()
+  const result = await article(next, pages, { translations: saved })
+  assert.equal(next.requests.length, 1)
+  assert.equal(next.requests[0].input.section, '2 Results')
+  assert.equal(next.requests[0].input.previous.at(-1).zh, saved[1][3].zh)
+  assert.equal(saved[2][0], null)
+  assert.deepEqual(await article(null, pages, {
+    translations: result, onProgress: ({ done, total }) => assert.deepEqual([done, total], [0, 0]),
+  }), result)
+  pages[1].rows[0].text = '2 Updated results'
+  await article(next, pages, { translations: result })
+  assert.deepEqual(next.requests[1].input.segments.map(row => row.text), ['2 Updated results'])
+})
+
+test('chapter responses can restore safely reordered IDs but never cache a malformed batch', async () => {
+  const pages = [{ number: 2, rows: [{ text: 'First.' }, { text: 'Second.' }] }]
+  const ctx = host(() => [{ id: '1', text: '第二。' }, { id: '0', text: '第一。' }])
+  assert.deepEqual((await article(ctx, pages))[2].map(row => row.zh), ['第一。', '第二。'])
+  const broken = chapterHost(segments => broken.requests.length === 1 ? translated(segments) : [
+    { id: 0, text: '错位' }, { id: 0, text: '错位' }, { id: 1, text: '错位' }, { id: 2, text: '错位' }])
+  const events = []
+  await assert.rejects(article(broken, chapterPages(), { onProgress: value => events.push(value) }), /未逐段对齐/)
+  assert.deepEqual(events.map(value => value.done), [0, 1])
+  assert.equal(events.at(-1).translations[2][0], null)
+  assert.equal(broken.requests.length, 2)
+})
+
+test('small model windows split oversized paragraphs without changing their physical anchors', async () => {
+  const ctx = host(translated)
+  ctx.llm.resolveModelInfo = async () => ({ context: { contextWindow: 4096 } })
+  const text = '重复实验。'.repeat(360)
+  const result = await article(ctx, [{ number: 1, rows: [{ text }] }])
+  assert.ok(ctx.requests.length > 1)
+  assert.ok(ctx.requests.every(r => r.route.maxTokens <= 1230))
+  assert.equal(ctx.requests[1].input.previous.at(-1).en, 'English 0')
+  assert.equal(ctx.requests.flatMap(r => r.input.segments.map(s => s.text)).join(''), text)
+  assert.equal(result[1].length, 1)
+  assert.equal(result[1][0].zh, text)
+  assert.equal(result[1][0].en.split('English').length - 1, ctx.requests.length)
+})
+
+test('cancellation also releases a stalled article capability lookup', async () => {
+  const ctx = host(translated)
+  ctx.llm.resolveModelInfo = () => new Promise(() => {})
+  const controller = new AbortController()
+  const pending = article(ctx, chapterPages(), { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(ctx.requests.length, 0)
+})
+
+test('a dozen short pages do not fragment into one call per page or per 32 rows', async () => {
+  const ctx = host(translated)
+  const pages = Array.from({ length: 12 }, (_, i) => ({
+    number: i + 1,
+    rows: [
+      { kind: 'heading', level: 1, text: (i + 1) + ' Experiments' },
+      ...Array.from({ length: 6 }, () => ({ kind: 'body', text: 'We apply a common update to the matrix. '.repeat(7) })),
+    ],
+  }))
+  const result = await article(ctx, pages)
+  assert.equal(ctx.requests.length, 1)
+  assert.equal(ctx.requests[0].input.segments.length, 84)
+  assert.equal(result[12][6].zh, '中文译文 83')
+})
+
+test('article translation protects against invalid model limits and provider errors', async () => {
+  const ctx = host(translated)
+  ctx.llm.resolveModelInfo = async () => ({ defaultMaxTokens: NaN })
+  await assert.rejects(article(ctx, chapterPages()), /容量过小/)
+  ctx.llm.resolveModelInfo = async () => { throw new Error('private') }
+  await assert.rejects(article(ctx, chapterPages()), e => /模型设置/.test(e.message) && !/private/.test(e.message))
+  assert.equal(ctx.requests.length, 0)
+  const truncated = host(translated, 'max-tokens')
+  await assert.rejects(article(truncated, chapterPages()), /当前模型未能完成翻译/)
+  assert.equal(truncated.requests.length, 1)
 })

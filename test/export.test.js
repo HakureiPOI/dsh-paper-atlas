@@ -236,3 +236,95 @@ test('offline reading buttons select a language and clamp the type size without 
   assert.equal(style['--size'], '14px')
   assert.equal(sizes[0].disabled, true)
 })
+
+function structured() {
+  const doc = example()
+  Object.assign(doc.paper, { pdf: true, pageCount: 3 })
+  doc.paper.pages[0].text = 'Conference header\nPhase1\nSpec S Repo\nChart label'
+  doc.layout = { pages: [
+    { number: 1, rows: [
+      { kind: 'title', text: 'The Structure of an Article', source: 'en' },
+      { kind: 'meta', text: 'A. Author', source: 'en' },
+      { kind: 'heading', level: 1, text: '1 Introduction', source: 'en' },
+      { kind: 'body', text: 'This is the original text.', source: 'en' },
+      { kind: 'figure', text: 'Phase1', crop: { x: .1, y: .25, w: .8, h: .25 } },
+      { kind: 'caption', text: 'Figure 1. Workflow', source: 'en' },
+      { kind: 'figure', text: '', crop: { x: .5, y: .5, w: .5, h: .5 } },
+    ] },
+    { number: 3, rows: [
+      { kind: 'heading', level: 2, text: '1.1 Evaluation', source: 'en' },
+      { kind: 'heading', level: 3, text: '1.1.1 Measurements', source: 'en' },
+      { kind: 'body', text: '实验结果。', source: 'zh' },
+    ] },
+  ] }
+  doc.translations = {
+    1: [null, null, { source: 'en', en: '1 Introduction', zh: '1 引言' }, null, null,
+      { source: 'en', en: 'Figure 1. Workflow', zh: '图 1 工作流程' }],
+    3: [null, null, { source: 'zh', zh: '实验结果。', en: 'Experimental results.' }],
+  }
+  return doc
+}
+
+test('continuous offline pages have a linked outline, typed headings and aligned partial translations', () => {
+  const text = renderHtml(structured())
+  assert.match(text, /id="outline"><summary>大纲/)
+  const links = Array.from(text.matchAll(/href="#(part-\d+-\d+)" data-level="(\d)"/g))
+  assert.deepEqual(links.map(([, id, level]) => [id, level]), [
+    ['part-1-0', '0'], ['part-1-2', '1'], ['part-3-0', '2'], ['part-3-1', '3'],
+  ])
+  for (const [, id, level] of links) assert.ok(text.includes('<h' + (3 + +level) + ' id="' + id + '"'))
+  assert.equal(text.match(/id="page-\d+" open>/g).length, 2)
+  assert.equal(renderHtml(example()).match(/id="page-\d+" open>/g).length, 2)
+  assert.match(text, /class="pair byline"><span class="shared" lang="en">A\. Author/)
+  assert.match(text, /class="pair head level-1"><span lang="en">1 Introduction<\/span><span lang="zh">1 引言/)
+  assert.match(text, /class="pair para"><span class="shared" lang="en">This is the original text\./)
+  assert.match(text, /class="pair caption"><span lang="en">Figure 1\. Workflow<\/span><span lang="zh">图 1 工作流程/)
+  assert.match(text, /lang="zh">实验结果。<\/span><span lang="en">Experimental results\./)
+  assert.doesNotMatch(text, /Conference header|Phase1|Spec S Repo|Chart label|<figure>|<img\b|<dialog\b/)
+})
+
+const pagePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAADICAAAAAA7VxsdAAAAKklEQVR4nO3BMQEAAADCoPVPbQlPoAAAAAAAAAAAAAAAAAAAAAAAAADgZ07oAAFuUb5aAAAAAElFTkSuQmCC'
+
+test('inline graphics share a single original raster and zoom without including diagram text', () => {
+  const doc = structured()
+  const text = renderHtml(doc, { pageImages: { 1: pagePng } })
+  assert.equal(text.match(/data:image\/png;base64,/g).length, 1)
+  assert.equal(text.match(/class="plate"/g).length, 2)
+  assert.match(text, /<image id="sheet-1" width="100" height="200"/)
+  assert.match(text, /viewBox="10 50 80 50"[^>]*><use href="#sheet-1"/)
+  assert.match(text, /viewBox="50 100 50 100"[^>]*><use href="#sheet-1"/)
+  assert.match(text, /class="facsimile"[^>]*data-sheet="sheet-1"/)
+  assert.match(text, /<dialog id="zoom"/)
+  assert.doesNotMatch(text, /Phase1|Spec S Repo|Chart label/)
+  new Script(text.match(/<script>(.*?)<\/script>/s)[1])
+})
+
+test('stale translations, unsafe geometry and out-of-range pages never override structured content', () => {
+  const doc = structured()
+  const bad = '" onerror="run()'
+  doc.layout.pages[0].rows[4].crop = { x: bad, y: .1, w: .5, h: .2 }
+  doc.layout.pages[0].rows[6].crop = { x: .8, y: .1, w: .4, h: .2 }
+  doc.layout.pages[1].rows[1].level = bad
+  doc.layout.pages[1].rows[0].text = '<img onload="run()">'
+  doc.layout.pages.push({ number: 4, rows: [{ kind: 'heading', level: 1, text: 'Spurious page' }] })
+  doc.translations[1][3] = { source: 'en', en: 'Different source', zh: '其他译文' }
+  const text = renderHtml(doc, { pageImages: { 1: pagePng } })
+  assert.doesNotMatch(text, /onerror=|<img onload|Spurious page|Different source|其他译文|<figure>/)
+  assert.match(text, /This is the original text\./)
+  assert.match(text, /&lt;img onload=&quot;run\(\)&quot;&gt;/)
+})
+
+test('cropped PNGs work without full-page data and never duplicate an available page image', () => {
+  const doc = structured()
+  const figureImages = { '1:4': png, '1:6': 'https://example.org', '1:5': png, '2:4': png }
+  const text = renderHtml(doc, { figureImages })
+  assert.equal(text.match(/data:image\/png;base64,/g).length, 1)
+  assert.match(text, /class="plate"[^>]*>\s*<img[^>]+src="data:image\/png;base64,/)
+  assert.match(text, /<dialog id="zoom"/)
+  assert.doesNotMatch(text, /class="facsimile"|<use href|example\.org|Phase1/)
+  const both = renderHtml(doc, { pageImages: { 1: pagePng }, figureImages })
+  assert.equal(both.match(/data:image\/png;base64,/g).length, 1)
+  assert.equal(both.match(/<use href="#sheet-1"/g).length, 2)
+  assert.ok(both.includes(pagePng))
+  assert.ok(!both.includes(png))
+})

@@ -546,6 +546,10 @@ test('a PDF persists across restarts and its image only ships in opted-in downlo
   const download = { ...page, format: 'html' }
   assert.doesNotMatch((await api('export', download)).content, /data:image\/png;base64,/)
   assert.ok((await api('export', { ...download, includeImages: true })).content.includes(rendered.image))
+  const illustrated = (await api('export', { ...download, includeFigures: true })).content
+  assert.match(illustrated, /class="plate"/)
+  assert.match(illustrated, /data:image\/png;base64,/)
+  assert.ok(!illustrated.includes(rendered.image), 'a standalone crop should not contain the entire page')
   assert.doesNotMatch(readFileSync(state, 'utf8'), /data:image\/png;base64,/)
   await api('page', { ...page, page: 2 }, 400)
   await api('pdf', { ...page, paper: 'another' }, 400)
@@ -563,4 +567,90 @@ test('a PDF persists across restarts and its image only ships in opted-in downlo
   assert.equal(recovered.paper.pdf, true)
   assert.equal(recovered.notes[0].body, '矩阵尺寸')
   assert.deepEqual(readFileSync(source), lesson)
+})
+
+test('one document job persists both pages, survives scrolling and is reused after restart', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const { id: paper } = (await api('open', bilingualArticle)).doc.paper
+  const calls = translationCalls(ctx)
+  await api('translate-article', { paper }, 400)
+  await api('settings', { ai: true })
+  await api('translate-article', { paper }, 403, { principal: { kind: 'guest' } })
+  await api('translate-article', { paper: 'stale' }, 400)
+  const first = await api('translate-article', { paper })
+  await api('translate-article', { paper })
+  await api('page', { paper, page: 2 })
+  await api('page', { paper, page: 1 })
+  await setImmediate()
+  assert.equal(first.translation.status, 'running')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].signal.aborted, false)
+  assert.deepEqual(calls[0].input.segments.map(s => s.text), [pairs[0].en, pairs[1].zh, 'A second page.'])
+  calls[0].respond([pairs[0].zh, pairs[1].en, '第二页。'])
+  await setImmediate()
+  const final = await api('state')
+  assert.equal(final.translation, null)
+  assert.equal(final.doc.translated, true)
+  assert.deepEqual(final.doc.translations[1], pairs)
+  assert.equal(final.doc.translations[2][0].zh, '第二页。')
+  reopen()
+  await api('translate-article', { paper })
+  assert.equal(calls.length, 1)
+  const { content } = await api('export', { paper, format: 'html' })
+  assert.match(content, /第二页。/)
+  assert.match(content, /样本量很小。/)
+})
+
+test('pause, model disable and paper switches prevent stale document translations', async t => {
+  const { ctx, api } = mount(t)
+  const { id: paper } = (await api('open', bilingualArticle)).doc.paper
+  const calls = translationCalls(ctx)
+  await api('settings', { ai: true })
+  for (const operation of ['pause-translation', 'settings', 'open']) {
+    await api('translate-article', { paper })
+    await setImmediate()
+    const active = calls.at(-1)
+    assert.equal(active.signal.aborted, false)
+    await api(operation, operation === 'open' ? article : { paper, ai: false })
+    assert.equal(active.signal.aborted, true)
+    active.respond([pairs[0].zh, pairs[1].en, '第二页。'])
+    await setImmediate()
+    const { doc, translation } = await api('state')
+    assert.equal(doc.translations, undefined)
+    assert.equal(translation?.status ?? null, operation === 'open' ? null : 'paused')
+    if (operation === 'settings') await api('settings', { ai: true })
+  }
+  assert.equal(calls.length, 3)
+})
+
+test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not by ordinal', withPdf, async t => {
+  const { api, home, reopen } = mount(t)
+  const input = { kind: 'pdf', name: 'lesson.pdf', data: lesson.toString('base64'), ai: false }
+  const { doc } = await api('open', input)
+  const paper = doc.paper.id
+  await api('save', { paper, title: '笔记', body: '跟随原文件', page: 1 })
+  const root = join(home, 'paper-atlas')
+  const state = join(root, readdirSync(root)[0], paper, 'state.json')
+  const old = JSON.parse(readFileSync(state, 'utf8'))
+  delete old.layout
+  old.translations = { 1: [
+    { source: 'en', en: 'Header to hide', zh: '不应显示' },
+    { source: 'en', en: 'Method', zh: '方法' },
+  ] }
+  writeFileSync(state, JSON.stringify(old))
+  reopen()
+  assert.equal((await api('state', { summary: true })).doc, undefined)
+  const { doc: migrated } = await api('state')
+  const backup = join(root, readdirSync(root)[0], paper, 'translations.v0.2.json')
+  assert.deepEqual(JSON.parse(readFileSync(backup, 'utf8')), old.translations)
+  const rows = migrated.layout.pages[0].rows
+  const index = rows.findIndex(r => r.text === 'Method')
+  assert.ok(index > 1)
+  assert.equal(migrated.translations[1][0], null)
+  assert.equal(migrated.translations[1][index].zh, '方法')
+  assert.equal(rows.find(r => r.kind === 'figure').text, '')
+  assert.equal(migrated.notes[0].body, '跟随原文件')
+  assert.doesNotMatch((await api('export', { paper, format: 'html' })).content, /不应显示/)
+  assert.equal((await api('image', { paper, page: 1 })).height, 1900)
+  await api('image', { paper, page: 10 }, 400)
 })

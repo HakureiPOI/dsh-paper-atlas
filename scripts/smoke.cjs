@@ -31,6 +31,10 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
     const errors = []
+    const requests = []
+    page.on('request', req => {
+      if (req.url().endsWith('/paper-atlas/v1') && req.method() === 'POST') requests.push(req.postDataJSON().action)
+    })
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(12000)
     const click = label => page.getByText(label, { exact: true }).first().click()
@@ -48,7 +52,7 @@ async function run() {
     await panel.getByText('Paper Atlas', { exact: true }).waitFor()
     assert.equal(await panel.getByLabel('arXiv 链接或编号', { exact: true }).inputValue(), '2106.09685')
     await click('粘贴正文')
-    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8'))
+    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8').replace('\n\n方法', '\f方法'))
     await click('开始伴读')
     const snapshot = async name => {
       if (process.env.PAPER_ATLAS_SCREENSHOTS) await page.screenshot({ path: join(process.env.PAPER_ATLAS_SCREENSHOTS, name + '.png') })
@@ -60,10 +64,19 @@ async function run() {
     await english.waitFor()
     assert.ok(await chinese.isVisible())
     await snapshot('dual')
+    assert.equal(await panel.locator('.pa-reading').count(), 2)
+    await panel.getByRole('button', { name: '文章大纲' }).click()
+    await panel.locator('.pa-toc-item').filter({ hasText: 'Calculation' }).click()
+    assert.equal(await panel.getByLabel('选择页码').inputValue(), '2')
+    await panel.locator('.pa-reading[data-page="2"] .is-current').waitFor()
+    await panel.locator('.pa-text-view').evaluate(view => { view.scrollTop = 0 })
+    await page.waitForFunction(() => document.querySelector('.pa-pager select').value === '1')
     await click('英文')
     assert.equal(await chinese.count(), 0)
     await click('中文')
     assert.equal(await english.count(), 0)
+    assert.equal(requests.filter(r => r === 'translate-article').length, 1)
+    assert.ok(!requests.includes('translate'))
     await click('换一篇')
     await click('本地 PDF')
     await panel.locator('input[type=file]').setInputFiles('scripts/fixture/lora.pdf')
@@ -92,7 +105,18 @@ async function run() {
     await sleep(250)
     assert.ok(await panel.evaluate(el => el.querySelector('.pa-paper-view').getBoundingClientRect().right <=
       el.querySelector('.pa-text-view').getBoundingClientRect().left + 1))
+    assert.equal(await panel.locator('.pa-overlay.is-current').count(), 3)
+    assert.equal(await panel.locator('.pa-para.is-current').count(), 1)
+    await panel.locator('.pa-figure img').waitFor()
+    assert.equal(await panel.locator('.pa-reading h1').count(), 1)
+    assert.equal(await panel.locator('.pa-reading h2').count(), 4)
     await snapshot('focus')
+    await panel.getByRole('button', { name: '文章大纲' }).click()
+    await sleep(250)
+    await snapshot('outline')
+    await panel.locator('.pa-toc-item').filter({ hasText: 'Limitations' }).click()
+    assert.match(await panel.locator('.pa-para.is-current').innerText(), /局限性/)
+    assert.equal(requests.filter(r => r === 'translate-article').length, 2)
     await page.keyboard.press('Escape')
     await panel.getByRole('button', { name: '专注阅读', exact: true }).waitFor()
     await click('讲解')
@@ -123,6 +147,11 @@ async function run() {
     const offline = await browser.newPage({ viewport: { width: 375, height: 820 } })
     await offline.context().setOffline(true)
     await offline.goto(pathToFileURL(join(output, 'lora.html')).href)
+    await offline.locator('#outline summary').click()
+    await offline.locator('#outline a[href^="#part-"]').filter({ hasText: 'Method' }).click()
+    await offline.locator('#page-1 .plate').click()
+    await offline.locator('dialog[open]').waitFor()
+    await offline.keyboard.press('Escape')
     await offline.locator('#source [data-lang="en"]').click()
     await offline.locator('#source [data-lang="both"]').click()
     await offline.locator('#search').fill('不存在的术语zzz')
@@ -151,7 +180,7 @@ async function run() {
         copyFileSync(join(output, file), join(process.env.PAPER_ATLAS_EXAMPLES, file))
       }
     }
-    console.log('DSH Web 原图、段落定位、双语切换、专注阅读、自测、自动记录和离线导出通过。')
+    console.log('DSH Web 连续滚动、跨页翻译、段落高亮、原图、大纲、双语切换、专注阅读、自测、自动记录和离线导出通过。')
   } catch (error) {
     const tab = browser.contexts()[0]?.pages()[0]
     if (tab) console.error(redact((await tab.locator('body').innerText()).slice(-800)))

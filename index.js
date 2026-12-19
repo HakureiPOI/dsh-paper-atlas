@@ -64,8 +64,16 @@ export function apply(ctx) {
         return send(404, { error: '请先打开一个 DSH 会话。' })
       }
       const book = get(id)
-      if (input.action === 'open') await book.open(input)
-      else if (input.action === 'page') return send(200, await book.reading.page(input))
+      if (input.action === 'state' && !input.summary) await book.indexArticle()
+      else if (input.action === 'open') await book.open(input)
+      else if (input.action === 'translate-article') {
+        await book.indexArticle()
+        book.reading.startArticle(input)
+      } else if (input.action === 'pause-translation') {
+        book.reading.check({ paper: input.paper, page: book.doc?.layout?.pages[0]?.number })
+        book.reading.stopTranslation()
+      } else if (input.action === 'page') return send(200, await book.reading.page(input))
+      else if (input.action === 'image') return send(200, await book.reading.image(input))
       else if (input.action === 'translate') return send(200, { translated: await book.reading.translate(input) })
       else if (input.action === 'pdf') {
         const bytes = await book.reading.pdf(input)
@@ -73,11 +81,13 @@ export function apply(ctx) {
         return res.end(bytes)
       } else if (input.action === 'export') {
         if (!book.doc || input.paper !== book.doc.paper.id) throw new Error('请重新选择论文。')
-        const render = input.format === 'html' ? renderHtml : renderMarkdown
-        return send(200, { content: render(book.doc, {
-          includeTranscript: input.includeTranscript === true,
-          pageImages: input.includeImages === true && input.format === 'html' ? book.reading.exportImages() : undefined,
-        }) })
+        const doc = book.doc
+        const options = { includeTranscript: input.includeTranscript === true }
+        if (input.format !== 'html') return send(200, { content: renderMarkdown(doc, options) })
+        if (input.includeImages === true) options.pageImages = book.reading.exportImages()
+        if (input.includeFigures === true) options.figureImages = await book.reading.figures(input, options.pageImages)
+        if (doc !== book.doc) throw new Error('论文已切换，请重新导出。')
+        return send(200, { content: renderHtml(doc, options) })
       } else if (input.action !== 'state') book.update(input)
       send(200, book.view(input.since, input.summary))
     } catch (error) {
