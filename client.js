@@ -1,8 +1,9 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
-  deps: ['./client.history.js'],
+  deps: ['./client.history.js', './client.preview.js'],
   factory(require) {
+    const previews = require('./client.preview.js')
     const history = require('./client.history.js')
     const { createElement: h, useState, useEffect, useLayoutEffect, useMemo, useRef, Fragment } = require('react')
     const name = 'dsh-paper-atlas'
@@ -19,6 +20,7 @@ window.__ModuleLoader__.load({
       btn(title, () => change(key), { key, 'aria-pressed': current === key })))
 
     const styles = `
+    ${previews.styles}
     .paper-atlas{--ink:light-dark(#1b2c2b,#e6efed);--sub:light-dark(#5b706c,#a7bcb7);--edge:light-dark(#dfe7e4,#364744);--pad:light-dark(#f4f7f6,#253330);--teal:light-dark(#056958,#89dec5);--touch:light-dark(#e2f4ed,#1f423a);--base:light-dark(#fff,#191f21);
       color:var(--ink);background:var(--base);box-sizing:border-box;width:100%;height:100%;min-width:0;overflow:auto;overflow-wrap:anywhere;
       font:14px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px clamp(12px,4%,26px) 42px;text-align:left;scrollbar-width:thin}
@@ -411,7 +413,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!expanded) return
         const escape = e => {
-          if (e.key !== 'Escape' || root.current?.querySelector('dialog[open]')) return
+          if (e.key !== 'Escape' || root.current?.querySelector('dialog[open],.pa-preview')) return
           e.preventDefault()
           e.stopPropagation()
           closeWide()
@@ -687,7 +689,8 @@ window.__ModuleLoader__.load({
       return items[Math.max(0, l - 1)]
     }
 
-    function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, wide, navigation, send }) {
+    const cards = previews.components({ btn, icon, glyph, typeset, Illustration, saveFile })
+    function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send }) {
       const { paper, layout } = doc
       const pages = layout.pages
       const key = paper.id + ':page'
@@ -767,10 +770,12 @@ window.__ModuleLoader__.load({
       const outline = useMemo(() => all.filter(it => it.row.kind === 'heading' || it.row.kind === 'title'), [all])
       const byId = useMemo(() => new Map(all.map(item => [item.id, item])), [all])
       const references = state.references
-      function referenceProps(link, label) {
-        return { 'aria-label': '跳转至 ' + label, 'data-ref': link.targets.join(' '),
-          onClick: () => move(byId.get(link.targets[0])) }
-      }
+      const jump = id => move(byId.get(id))
+      const preview = previews.usePreview(active, jump)
+      const referenceProps = preview.props
+      const model = { byId, targets: references?.targets || {}, math: state.math,
+        pages: useMemo(() => new Map(pages.map(p => [p.number, p])), [pages]),
+        fetchPage, expand, flash, ask, jump }
       const hits = useMemo(() => {
         const k = condensed(needle)
         return !k ? [] : all.filter(({ row, pair }) => condensed(row.text).includes(k) ||
@@ -832,6 +837,7 @@ window.__ModuleLoader__.load({
       }
       function move(pos, from = '', top = false, group) {
         if (!history.valid(pages, pos)) return
+        preview.close()
         cancelAnimationFrame(scrollFrame.current)
         cancelAnimationFrame(moveFrame.current)
         if (!from) nav.jump(snapshot(), { ...pos, mode: pos.mode || mode }, group)
@@ -874,6 +880,7 @@ window.__ModuleLoader__.load({
       function sync(pane) {
         const view = pane === 'pdf' ? sheet.current : textView.current
         if (!view || Math.abs(view.scrollTop - guard.current[pane]) < 1) return
+        preview.close()
         guard.current[pane] = undefined
         cancelAnimationFrame(scrollFrame.current)
         scrollFrame.current = requestAnimationFrame(() => {
@@ -1105,7 +1112,8 @@ window.__ModuleLoader__.load({
           icon('close', '关闭阅读设置', () => show(''))),
         status && h('div', { className: 'pa-options pa-progress', role: 'status' }, status),
         detail && h(Detail, { detail, close: () => expand(null) }),
-        h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text)),
+        h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text),
+          preview.preview && h(cards.Preview, { api: preview, model })),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
           actions(h('div', { className: 'pa-trail' },
@@ -1282,7 +1290,7 @@ window.__ModuleLoader__.load({
           state.ai && btn('重新生成导读', () => send({ action: 'analyze', paper: paper.id }), { disabled: state.busy > 0 })),
         tab !== 'source' && navigation,
         h(ReadingPane, { state, doc, send, active: tab === 'source', navigation: tab === 'source' && navigation, mode, setMode, size, setSize, warm, setWarm, wide: expanded,
-          ask, take, target, settings, fail }),
+          ask, take, target, settings, fail, flash }),
         tab !== 'source' && h('div', { className: 'pa-essay', ref: top, style: { '--reading-size': size + 'px' } },
           h('section', null, h('h2', null, paper.title), tab === 'notes' ? notesPanel() : guidePanel())))
     }

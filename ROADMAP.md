@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 01 | 阅读历史与书签 | `feat/reading-history` | 已验证 |
 | 02 | 全文交叉引用 | `feat/cross-references` | 已验证 |
-| 03 | 引用预览 | `feat/reference-preview` | 待开发 |
+| 03 | 引用预览 | `feat/reference-preview` | 已验证 |
 | 04 | 图表、公式与算法导航 | `feat/visual-index` | 待开发 |
 | 05 | 固定参考窗口 | `feat/pinned-reference` | 待开发 |
 
