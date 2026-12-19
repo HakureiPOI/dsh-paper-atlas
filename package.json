@@ -9,7 +9,7 @@
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "client.js", "lib", "cordis.patch.yml", "README.md", "examples", "scripts/fixture/lora.pdf", "scripts/fixture/lora.txt", "scripts/fixture/technical.pdf"],
+  "files": ["index.js", "client.js", "client.*.js", "lib", "cordis.patch.yml", "README.md", "examples", "scripts/fixture/lora.pdf", "scripts/fixture/lora.txt", "scripts/fixture/technical.pdf"],
   "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": ">=0.3.0-rc.4 <0.4.0-0" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
