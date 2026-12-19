@@ -1,7 +1,9 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
+  deps: ['./client.history.js'],
   factory(require) {
+    const history = require('./client.history.js')
     const { createElement: h, useState, useEffect, useLayoutEffect, useMemo, useRef, Fragment } = require('react')
     const name = 'dsh-paper-atlas'
     const inject = ['slots', 'sessions', 'sidebarRightTabs', 'sidebarRight']
@@ -92,6 +94,10 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-cluster button[aria-pressed=true]{color:var(--teal);font-weight:650;background:var(--base);box-shadow:0 1px 4px #0b3d3020}
     .paper-atlas .pa-options,.paper-atlas .pa-controls,.paper-atlas .pa-find{flex-wrap:wrap;border-bottom:1px solid var(--edge)}
     .paper-atlas .pa-actions{gap:2px}
+    .paper-atlas .pa-trail{display:flex;align-items:center;border-right:1px solid var(--edge);padding-right:6px;margin-right:5px}
+    .paper-atlas .pa-bookmarks{padding:0 3px 8px;border-bottom:1px solid var(--edge);margin:0 0 8px}
+    .paper-atlas .pa-bookmarks .pa-bar{position:static;padding:0 3px 6px;border:0;margin:0;background:none}
+    .paper-atlas .pa-bookmarks .pa-toc-item{flex:1;min-width:0;font-weight:400}
     .paper-atlas .pa-settings{padding:8px 18px 15px;overflow:auto;max-height:46%;border-bottom:1px solid var(--edge);flex-shrink:0;background:var(--sheet)}
     .paper-atlas .pa-settings .pa-check{padding-block:5px}
     .paper-atlas .pa-settings .pa-muted{margin:0 0 8px 22px}
@@ -227,6 +233,9 @@ window.__ModuleLoader__.load({
       .paper-atlas .pa-outline{position:relative;flex:0 0 clamp(232px,19cqi,310px);box-shadow:none}
     }
     @container (max-width:415px){
+      .paper-atlas .pa-trail{margin:0 2px 0 0;padding-right:2px}
+      .paper-atlas .pa-pager .pa-icon{min-width:22px;padding:4px 2px}
+      .paper-atlas .pa-pager .pa-quiet{font-size:0;gap:0}
       .paper-atlas .pa-controls{gap:0;padding-inline:5px}
       .paper-atlas .pa-controls .pa-cluster button{padding:4px 5px;font-size:12px}
       .paper-atlas .pa-controls :is(.pa-icon,.pa-quiet){min-width:23px;padding:4px}
@@ -480,6 +489,8 @@ window.__ModuleLoader__.load({
     }
 
     const paths = {
+      back: 'M21 12H3m8-8-8 8 8 8', forward: 'M3 12h18m-8-8 8 8-8 8',
+      bookmark: 'M6 3h12v18l-6-4-6 4z',
       list: 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
       link: 'M10 14l4-4m-7 1-2 2a4 4 0 0 0 6 6l2-2m-2-10 2-2a4 4 0 0 1 6 6l-2 2',
       prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
@@ -654,8 +665,19 @@ window.__ModuleLoader__.load({
       })
       const page = pages.find(p => p.number === number) || pages[0]
       const index = pages.indexOf(page)
-      const [lang, setLang] = useState(null)
-      const [zoom, magnify] = useState(100)
+      const [lang, setLang] = useState(() => {
+        const saved = preference(key + ':language')
+        return ['zh', 'en', 'both'].includes(saved) ? saved : null
+      })
+      const [zoom, magnify] = useState(() => {
+        const saved = preference(key + ':zoom')
+        return Number.isFinite(saved) && saved >= 75 && saved <= 330 ? saved : 100
+      })
+      useEffect(() => {
+        remember(key + ':language', lang)
+        remember(key + ':zoom', zoom)
+        remember(key + ':mode', mode)
+      }, [key, lang, zoom, mode])
       const [tools, show] = useState('')
       const [needle, search] = useState('')
       const [quote, setQuote] = useState('')
@@ -666,7 +688,17 @@ window.__ModuleLoader__.load({
       const [chapter, setChapter] = useState('')
       const sheet = useRef(), textView = useRef(), guard = useRef({}), scrollFrame = useRef(0), outlineRef = useRef()
       const openOutline = tools === 'outline'
-      const cursor = useRef({ number, i: preference(key + ':row', 0) })
+      const cursor = useRef(null)
+      if (!cursor.current) {
+        const pos = { number, i: preference(key + ':row', 0) }
+        cursor.current = history.valid(pages, pos) ? pos : { number, i: 0 }
+      }
+      const nav = history.useNavigation({ useState }, { pages, key, preference, remember })
+      const reader = useRef(), searchGroup = useRef(), moveFrame = useRef()
+      const [resumption] = useState(() => preference(key + ':offsets'))
+      const resume = useRef(resumption)
+      const snapshot = () => ({ ...cursor.current, mode, zoom, lang,
+        offsets: history.offsets(cursor.current, sheet.current, textView.current) })
       const language = lang || layout.language
       const showPDF = paper.pdf && mode !== 'read'
       const showText = mode !== 'pdf'
@@ -713,7 +745,7 @@ window.__ModuleLoader__.load({
         setNumber(pos.number)
         setChapter(chapterAt(pos)?.id || '')
       }
-      function align(pos, pane, top = false, gently = false) {
+      function align(pos, pane, top = false, gently = false, offsets) {
         const isPdf = pane === 'pdf'
         const view = isPdf ? sheet.current : textView.current
         if (!view || !view.clientHeight) return
@@ -721,6 +753,16 @@ window.__ModuleLoader__.load({
         if (!section) return
         const rect = section.getBoundingClientRect()
         const root = view.getBoundingClientRect()
+        if (Number.isFinite(offsets?.[pane])) {
+          const el = isPdf ? section : section.querySelector('[data-row="' + pos.i + '"]')
+          if (el) {
+            const r = el.getBoundingClientRect(), shift = offsets[pane]
+            view.scrollTop += r.top - root.top + shift * (shift < 0 ? view.clientHeight : r.height)
+            if (isPdf && Number.isFinite(offsets.left)) view.scrollLeft = offsets.left * view.scrollWidth
+            guard.current[pane] = view.scrollTop
+            return
+          }
+        }
         const row = pages.find(p => p.number === pos.number)?.rows[pos.i]
         const box = row?.crop || row?.boxes?.[0]
         let offset = rect.top - root.top
@@ -745,8 +787,17 @@ window.__ModuleLoader__.load({
         view.scrollTop += offset - margin
         guard.current[pane] = view.scrollTop
       }
-      function move(pos, from = '', top = false) {
-        if (!pos || !pages.some(p => p.number === pos.number)) return
+      function move(pos, from = '', top = false, group) {
+        if (!history.valid(pages, pos)) return
+        cancelAnimationFrame(scrollFrame.current)
+        cancelAnimationFrame(moveFrame.current)
+        if (!from) nav.jump(snapshot(), { ...pos, mode: pos.mode || mode }, group)
+        if (!group) searchGroup.current = null
+        if (pos.mode && (!paper.pdf ? pos.mode === 'read' : ['pdf', 'read', 'pair'].includes(pos.mode))) {
+          setMode(pos.mode)
+          if (pos.zoom >= 75 && pos.zoom <= 330) magnify(pos.zoom)
+          setLang(['zh', 'en', 'both'].includes(pos.lang) ? pos.lang : null)
+        }
         rememberPosition(pos)
         if (paper.pdf && mode !== 'read') {
           // Start the destination before the lazy observers request its neighbours.
@@ -754,10 +805,20 @@ window.__ModuleLoader__.load({
         }
         select(top ? null : { number: pos.number, i: pos.i })
         selectText('')
-        requestAnimationFrame(() => {
-          if (from !== 'pdf') align(pos, 'pdf', top)
-          if (from !== 'text') align(pos, 'text', top)
+        moveFrame.current = requestAnimationFrame(() => {
+          if (from !== 'pdf') align(pos, 'pdf', top, false, pos.offsets)
+          if (from !== 'text') align(pos, 'text', top, false, pos.offsets)
+          remember(key + ':offsets', snapshot())
         })
+      }
+      function travel(delta) {
+        const pos = nav.travel(snapshot(), delta)
+        if (!pos) return
+        search('')
+        setQuote('')
+        show('')
+        move(pos, 'history')
+        reader.current?.focus({ preventScroll: true })
       }
       function locate(n, text = '') {
         setQuote(text)
@@ -792,23 +853,44 @@ window.__ModuleLoader__.load({
               return box && box.y + box.h >= here
             }))
           }
-          if (cursor.current.number === n && cursor.current.i === i) return
-          if (selected && selected.number !== n) { select(null); selectText('') }
           const pos = { number: n, i }
+          remember(key + ':offsets', { ...pos, offsets: history.offsets(pos, sheet.current, textView.current) })
+          if (history.same(cursor.current, pos)) return
+          if (selected && !history.same(selected, pos)) { select(null); selectText('') }
           rememberPosition(pos)
           if (linked && mode === 'pair') align(pos, pane === 'text' ? 'pdf' : 'text', false, true)
         })
       }
-      useEffect(() => () => cancelAnimationFrame(scrollFrame.current), [])
+      useEffect(() => () => {
+        cancelAnimationFrame(scrollFrame.current)
+        cancelAnimationFrame(moveFrame.current)
+      }, [])
+      useEffect(() => {
+        if (!active || detail) return
+        const shortcut = e => {
+          if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+            !['ArrowLeft', 'ArrowRight'].includes(e.key) ||
+            e.target.closest?.('input,textarea,select,dialog,[contenteditable=true]')) return
+          const el = reader.current
+          if (!el?.clientHeight || !wide && !el.contains(e.target) && !el.matches(':hover')) return
+          e.preventDefault()
+          e.stopPropagation()
+          travel(e.key === 'ArrowLeft' ? -1 : 1)
+        }
+        document.addEventListener('keydown', shortcut, true)
+        return () => document.removeEventListener('keydown', shortcut, true)
+      })
       useLayoutEffect(() => {
         if (!active) return
         const at = cursor.current
+        const saved = resume.current && history.same(at, resume.current) ? resume.current.offsets : null
+        resume.current = null
         if (showPDF) {
           const view = sheet.current
           view.scrollLeft = (view.scrollWidth - view.clientWidth) / 2
-          align(at, 'pdf', at.i === 0)
+          align(at, 'pdf', at.i === 0, false, saved)
         }
-        if (showText) align(at, 'text', at.i === 0)
+        if (showText) align(at, 'text', at.i === 0, false, saved)
         setChapter(chapterAt(at)?.id || '')
         const rail = outlineRef.current
         const item = rail?.querySelector('[aria-current]')
@@ -847,10 +929,10 @@ window.__ModuleLoader__.load({
         setQuote('')
         search(value)
         const k = condensed(value)
-        if (!k) return
+        if (!k) { searchGroup.current = null; return }
         const found = all.find(({ row, pair }) => condensed(row.text).includes(k) ||
           pair && (condensed(pair.zh).includes(k) || condensed(pair.en).includes(k)))
-        if (found) move(found)
+        if (found) move(found, '', false, searchGroup.current ??= {})
       }
       function capture(event) {
         const item = event.target.closest('[data-row]')
@@ -913,6 +995,13 @@ window.__ModuleLoader__.load({
       const toc = openOutline && h('aside', { ref: outlineRef, className: 'pa-outline', 'aria-label': '文章大纲' },
         h('div', { className: 'pa-bar' }, h('strong', null, '文章大纲'),
           icon('close', '关闭大纲', () => show(''))),
+        h('section', { className: 'pa-bookmarks' },
+          h('div', { className: 'pa-bar' }, muted('书签 · ' + nav.marks.length),
+            tag(nav.marks.some(m => history.same(m, cursor.current)) ? '移除当前书签' : '收藏当前位置', () => nav.toggle(snapshot()))),
+          ...nav.marks.map(m => h('div', { key: m.number + '-' + m.i, className: 'pa-actions' },
+            btn((pages.find(p => p.number === m.number)?.rows[m.i]?.text || '原版').slice(0, 42) + ' · p.' + m.number,
+              () => { move(m); show('') }, { className: 'pa-toc-item' }),
+            icon('close', '移除第 ' + m.number + ' 页书签', () => nav.toggle(m))))),
         outline.length ? outline.map(item => {
           const { row, id, number, pair } = item
           return btn(h(Fragment, null,
@@ -937,7 +1026,7 @@ window.__ModuleLoader__.load({
             : h(Fragment, null, '约 ' + layout.characters.toLocaleString() + ' 字符，将按章节连续翻译，可能产生费用。',
               tag('翻译全文', translate)))
       const chapterItem = outline.find(o => o.id === chapter)
-      return h('section', { className: 'pa-reader', hidden: !active, style: { '--reading-size': size + 'px' },
+      return h('section', { className: 'pa-reader', ref: reader, tabIndex: -1, hidden: !active, style: { '--reading-size': size + 'px' },
         onKeyDown: e => {
           if (e.target.closest('button,select,input,textarea,dialog') || e.altKey || e.metaKey || e.ctrlKey) return
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -971,7 +1060,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text)),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
-          actions(icon('prev', '上一页', () => locate(pages[index - 1].number), { disabled: !index }),
+          actions(h('div', { className: 'pa-trail' },
+            icon('back', '后退', () => travel(-1), { title: '后退 · Alt + ←', disabled: !nav.canBack }),
+            icon('forward', '前进', () => travel(1), { title: '前进 · Alt + →', disabled: !nav.canForward }),
+            icon('bookmark', '收藏当前位置', () => nav.toggle(snapshot()), { 'aria-pressed': nav.marks.some(m => history.same(m, cursor.current)) })),
+            icon('prev', '上一页', () => locate(pages[index - 1].number), { disabled: !index }),
             h('select', { 'aria-label': '选择页码', value: number, onChange: e => locate(Number(e.target.value)) },
               ...pages.map(p => h('option', { key: p.number, value: p.number },
                 p.number === number && pages.length > 1 ? number + ' / ' + pages.at(-1).number : '第 ' + p.number + ' 页'))),
@@ -989,7 +1082,10 @@ window.__ModuleLoader__.load({
       const { paper, notes, guide } = doc
       const { pages } = paper
       const [tab, setTab] = useState('source')
-      const [mode, setMode] = useState(paper.pdf ? 'pdf' : 'read')
+      const [mode, setMode] = useState(() => {
+        const saved = preference(paper.id + ':page:mode')
+        return !paper.pdf ? 'read' : ['pdf', 'pair', 'read'].includes(saved) ? saved : 'pdf'
+      })
       const [target, locate] = useState(null)
       const [config, setConfig] = useState(false)
       const [offerPdf, offer] = useState(!paper.pdf && (/\.pdf$/i.test(paper.source) || /^https:\/\/arxiv\.org/.test(paper.source)))
