@@ -726,6 +726,7 @@ window.__ModuleLoader__.load({
         cursor.current = history.valid(pages, pos) ? pos : { number, i: 0 }
       }
       const nav = history.useNavigation({ useState }, { pages, key, preference, remember })
+      const [readingRow, setReadingRow] = useState(cursor.current)
       const reader = useRef(), searchGroup = useRef(), moveFrame = useRef()
       const [resumption] = useState(() => preference(key + ':offsets'))
       const resume = useRef(resumption)
@@ -737,7 +738,10 @@ window.__ModuleLoader__.load({
       const progress = state.translation
       const need = showText && lang && !doc.translated && layout.characters > 0 && (lang === 'both' || lang !== layout.language)
       const query = needle || quote
-      const toggle = name => () => show(tools === name ? '' : name)
+      const toggle = name => () => {
+        if (name === 'outline' || openOutline) resume.current = snapshot()
+        show(tools === name ? '' : name)
+      }
       const toggleSync = () => { link(!linked); remember('linked', !linked) }
       const fetchPage = useMemo(() => {
         const cache = new Map()
@@ -780,6 +784,7 @@ window.__ModuleLoader__.load({
           remember(key + ':row', pos.i)
         }
         cursor.current = { number: pos.number, i: pos.i }
+        setReadingRow(cursor.current)
         setNumber(pos.number)
         setChapter(chapterAt(pos)?.id || '')
       }
@@ -886,17 +891,19 @@ window.__ModuleLoader__.load({
           } else {
             const bounds = section.getBoundingClientRect()
             const here = (y - bounds.top) / bounds.height
-            i = Math.max(0, p.rows.findIndex(r => {
+            i = p.rows.findIndex(r => {
               const box = r.crop || r.boxes?.at(-1)
               return box && box.y + box.h >= here
-            }))
+            })
+            if (i < 0) i = Math.max(0, p.rows.length - 1)
           }
           const pos = { number: n, i }
+          if (!history.same(cursor.current, pos)) {
+            if (selected && !history.same(selected, pos)) { select(null); selectText('') }
+            rememberPosition(pos)
+            if (linked && mode === 'pair') align(pos, pane === 'text' ? 'pdf' : 'text', false, true)
+          }
           remember(key + ':offsets', { ...pos, offsets: history.offsets(pos, sheet.current, textView.current) })
-          if (history.same(cursor.current, pos)) return
-          if (selected && !history.same(selected, pos)) { select(null); selectText('') }
-          rememberPosition(pos)
-          if (linked && mode === 'pair') align(pos, pane === 'text' ? 'pdf' : 'text', false, true)
         })
       }
       useEffect(() => () => {
@@ -983,7 +990,7 @@ window.__ModuleLoader__.load({
         move({ number: +node.closest('[data-page]').dataset.page, i: +node.dataset.row }, 'text')
         selectText(text)
       }
-      const current = selected || cursor.current
+      const current = selected || readingRow
       const selectedPage = pages.find(p => p.number === current.number)
       const passage = selectedPage?.rows[current.i]
       const source = passage?.text || selectedPage?.rows.find(row => row.text)?.text || ''
@@ -1033,7 +1040,7 @@ window.__ModuleLoader__.load({
           ...p.rows.map((r, i) => paragraph(p, r, i)))))
       const toc = openOutline && h('aside', { ref: outlineRef, className: 'pa-outline', 'aria-label': '文章大纲' },
         h('div', { className: 'pa-bar' }, h('strong', null, '文章大纲'),
-          icon('close', '关闭大纲', () => show(''))),
+          icon('close', '关闭大纲', toggle('outline'))),
         h('section', { className: 'pa-bookmarks' },
           h('div', { className: 'pa-bar' }, muted('书签 · ' + nav.marks.length),
             tag(nav.marks.some(m => history.same(m, cursor.current)) ? '移除当前书签' : '收藏当前位置', () => nav.toggle(snapshot()))),
