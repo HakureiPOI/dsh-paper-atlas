@@ -111,6 +111,10 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-overlay{position:absolute;background:transparent;border-radius:2px;border:0;min-width:0;min-height:0;padding:0;cursor:pointer;outline-offset:0}
     .paper-atlas .pa-overlay:hover,.paper-atlas .pa-overlay.is-current{background:rgba(27,158,126,.105);outline:1px solid #18826480}
     .paper-atlas .pa-overlay.is-current{background:#f5c33133;outline-color:#b5893255}
+    .paper-atlas button.pa-ref{display:inline;background:none;font:inherit;line-height:inherit;letter-spacing:inherit;text-align:inherit;border:0;padding:0;border-radius:2px;color:var(--teal);text-decoration:underline;text-underline-offset:.17em;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,var(--teal) 48%,transparent);cursor:pointer}
+    .paper-atlas button.pa-ref:hover,.paper-atlas button.pa-ref[aria-expanded=true]{background:var(--touch);text-decoration-color:currentColor}
+    .paper-atlas .pa-leaf .pa-hit{position:absolute;min-width:0;min-height:0;border:none;border-radius:0;box-shadow:inset 0 -1px #128c7966;background:transparent;padding:0}
+    .paper-atlas .pa-leaf .pa-hit:hover,.paper-atlas .pa-leaf .pa-hit[aria-expanded=true]{background:#17b59033;outline:1px solid #138472}
     .paper-atlas .pa-text-view{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;background:var(--sheet);scrollbar-width:thin;scroll-padding-block:16px}
     .paper-atlas .pa-reading{padding:20px clamp(19px,5%,48px) 56px;max-width:47em;margin:auto;font:var(--reading-size)/1.83 var(--prose);white-space:normal;letter-spacing:0}
     .paper-atlas .pa-reading .pa-para{position:relative;padding:5px 8px;margin:0 -8px .65em;cursor:text;border-radius:5px}
@@ -557,7 +561,7 @@ window.__ModuleLoader__.load({
       return [asset, () => { set(null); tryAgain(retry + 1) }]
     }
 
-    function PaperPage({ page, fetchPage, selected, pick, zoom, read }) {
+    function PaperPage({ page, fetchPage, selected, pick, zoom, read, references, referenceProps }) {
       const ref = useRef()
       const [asset, retry] = usePageImage(ref, page.number, fetchPage)
       return h('div', { ref, className: 'pa-leaf', 'data-page': page.number, 'aria-label': '原版第 ' + page.number + ' 页',
@@ -569,18 +573,46 @@ window.__ModuleLoader__.load({
             'data-row': i, 'aria-hidden': j ? true : undefined, 'aria-label': j ? undefined : '对照这段原文 · ' + (row.text || '图表').slice(0, 48),
             tabIndex: j ? -1 : 0,
             style: { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' },
-          }))))
+          }))),
+          ...(asset.anchors || []).flatMap(({ i, start, end, boxes }) => {
+            const row = page.rows[i]
+            const link = references?.links[page.number + '-' + i]?.[row.source]?.find(l => l.start === start && l.end === end)
+            return !link ? [] : boxes.map((b, j) => h('button', {
+              key: 'ref-' + i + '-' + start + '-' + j, type: 'button', className: 'pa-hit',
+              ...referenceProps(link, row.text.slice(start, end)), tabIndex: j ? -1 : 0, 'aria-hidden': !!j,
+              style: { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' },
+            }))
+          }))
           : h('div', { className: 'pa-info' }, asset?.error ? h(Fragment, null, asset.error, ' ', tag('重试', retry), ' ', tag('阅读文字', read))
             : '第 ' + page.number + ' 页'))
     }
 
     // Only the host's freshly typeset MathML goes into the math container.
     // Prose, code and unsupported expressions always remain React text nodes.
-    function typeset(text, math, query) {
-      if (!math || !Object.hasOwn(math, text)) return highlighted(text, query)
-      return math[text].map((part, i) => part.html
-        ? h('span', { key: i, className: 'pa-math', title: part.text, dangerouslySetInnerHTML: { __html: part.html } })
-        : h(Fragment, { key: i }, highlighted(part.text, query)))
+    function typeset(text, math, query, links, referenceProps) {
+      const parts = math && Object.hasOwn(math, text) ? math[text] : null
+      if (!parts && !links?.length) return highlighted(text, query)
+      let offset = 0
+      const nodes = []
+      const plain = (str, start) => {
+        let last = 0
+        for (const link of links || []) {
+          const a = link.start - start, b = link.end - start
+          if (a < last || b > str.length) continue
+          if (a > last) nodes.push(highlighted(str.slice(last, a), query))
+          const label = str.slice(a, b)
+          nodes.push(btn(highlighted(label, query), undefined,
+            { key: link.start, className: 'pa-ref', ...referenceProps(link, label) }))
+          last = b
+        }
+        if (last < str.length) nodes.push(highlighted(str.slice(last), query))
+      }
+      for (const part of parts || [{ text }]) {
+        if (part.html) nodes.push(h('span', { key: offset, className: 'pa-math', title: part.text, dangerouslySetInnerHTML: { __html: part.html } }))
+        else plain(part.text, offset)
+        offset += part.text.length
+      }
+      return h(Fragment, null, ...nodes)
     }
     const blockLabels = { figure: '图表', equation: '公式', algorithm: '伪代码', formal: '形式化语言', code: '代码' }
 
@@ -729,6 +761,12 @@ window.__ModuleLoader__.load({
       const all = useMemo(() => pages.flatMap(p => p.rows.map((row, i) =>
         ({ row, i, number: p.number, id: p.number + '-' + i, pair: doc.translations?.[p.number]?.[i] }))), [pages, doc.translations])
       const outline = useMemo(() => all.filter(it => it.row.kind === 'heading' || it.row.kind === 'title'), [all])
+      const byId = useMemo(() => new Map(all.map(item => [item.id, item])), [all])
+      const references = state.references
+      function referenceProps(link, label) {
+        return { 'aria-label': '跳转至 ' + label, 'data-ref': link.targets.join(' '),
+          onClick: () => move(byId.get(link.targets[0])) }
+      }
       const hits = useMemo(() => {
         const k = condensed(needle)
         return !k ? [] : all.filter(({ row, pair }) => condensed(row.text).includes(k) ||
@@ -975,17 +1013,18 @@ window.__ModuleLoader__.load({
             h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
         }
         const pair = doc.translations?.[p.number]?.[i]
+        const links = references?.links[p.number + '-' + i]
         const main = pair && language !== 'both' ? language : row.source
         const second = main === 'en' ? 'zh' : 'en'
         const heading = kind === 'title' ? 'h1' : kind === 'heading' ? 'h' + ((row.level || 1) + 1) : 'p'
         return h('div', shared,
-          h(heading, { lang: main }, typeset(pair?.[main] || row.text, state.math, query)),
+          h(heading, { lang: main }, typeset(pair?.[main] || row.text, state.math, query, links?.[main], referenceProps)),
           language === 'both' && pair && pair[main] !== pair[second] &&
-            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, query)))
+            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, query, links?.[second], referenceProps)))
       }
       const viewport = showPDF && h('div', { className: 'pa-paper-view', ref: sheet, tabIndex: 0, 'aria-label': 'PDF 原版',
         onScroll: () => sync('pdf') },
-        ...pages.map(p => h(PaperPage, { key: p.number, page: p, fetchPage, zoom,
+        ...pages.map(p => h(PaperPage, { key: p.number, page: p, fetchPage, zoom, references, referenceProps,
           selected: selected?.number === p.number && selected.i, read: () => setMode('read'), pick: i => viewPage(p, i, 'pdf') })))
       const text = showText && h('div', { className: 'pa-text-view', ref: textView, tabIndex: 0, 'aria-label': '连续正文',
         onScroll: () => sync('text'), onMouseUp: capture, onKeyUp: capture },

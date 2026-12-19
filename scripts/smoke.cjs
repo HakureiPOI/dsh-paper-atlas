@@ -51,12 +51,18 @@ async function run() {
     const panel = page.locator('.paper-atlas')
     await panel.getByText('Paper Atlas', { exact: true }).waitFor()
     assert.equal(await panel.getByLabel('arXiv 链接或编号', { exact: true }).inputValue(), '2106.09685')
-    await click('粘贴正文')
-    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8').replace('\n\n方法', '\f方法'))
-    await click('开始伴读')
     const snapshot = async name => {
       if (process.env.PAPER_ATLAS_SCREENSHOTS) await page.screenshot({ path: join(process.env.PAPER_ATLAS_SCREENSHOTS, name + '.png') })
     }
+    const checkReader = () => require('./reader-smoke.cjs')({ page, panel, click, snapshot, requests })
+    if (process.env.PAPER_ATLAS_READER_ONLY) {
+      await checkReader()
+      assert.deepEqual(errors, [])
+      return console.log('DSH 阅读器交互通过。')
+    }
+    await click('粘贴正文')
+    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8').replace('\n\n方法', '\f方法'))
+    await click('开始伴读')
     const english = panel.locator('.pa-reading').getByText(/How does LoRA reduce the number of trainable parameters/).first()
     const chinese = panel.locator('.pa-reading').getByText(/LoRA 如何减少微调参数/).first()
     await chinese.waitFor()
@@ -226,6 +232,8 @@ async function run() {
     await panel.locator('math msup').waitFor()
     assert.match(await panel.locator('.is-formal pre').innerText(), /<day> ::= rain/)
     await snapshot('typeset')
+    await click('换一篇')
+    await checkReader()
     assert.deepEqual(errors, [])
     if (process.env.PAPER_ATLAS_EXAMPLES) {
       for (const ext of ['md', 'html']) {
@@ -236,7 +244,10 @@ async function run() {
     console.log('DSH Web 连续滚动、跨页翻译、段落高亮、原图、大纲、双语切换、专注阅读、自测、自动记录和离线导出通过。')
   } catch (error) {
     const tab = browser.contexts()[0]?.pages()[0]
-    if (tab) console.error(redact((await tab.locator('body').innerText()).slice(-800)))
+    if (tab) {
+      console.error(redact((await tab.locator('body').innerText()).slice(-500)))
+      if (process.env.PAPER_ATLAS_SCREENSHOTS) await tab.screenshot({ path: join(process.env.PAPER_ATLAS_SCREENSHOTS, 'error.png') })
+    }
     throw error
   } finally {
     await browser.close()
