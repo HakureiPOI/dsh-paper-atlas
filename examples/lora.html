@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LoRA 如何减少微调参数？一则教学算例 · 论文笔记</title><style>
+:root{color-scheme:light dark;--bg:#f7f7f2;--paper:#fff;--ink:#192c2a;--muted:#536560;--green:#006957;--tint:#e6f1eb;--line:#d9e2db}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#121b1a;--paper:#1b2725;--ink:#edf2ec;--muted:#acc0b9;--green:#88dbc5;--tint:#213b35;--line:#374845}
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.85 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main{max-width:850px;margin:auto;padding:48px clamp(16px,4vw,44px) 64px}
+header{border-top:4px solid var(--green);padding-top:14px}
+h1,h2,h3{line-height:1.45;margin:0;text-wrap:pretty}
+h1,h2{font-family:Georgia,"Songti SC","Noto Serif CJK SC",serif}
+h1{font-size:clamp(26px,4.5vw,38px);margin:16px 0}
+h2{font-size:23px;margin:32px 0 12px}
+h3{font-size:18px}
+p,blockquote{white-space:pre-wrap;margin:10px 0 0}
+a{color:var(--green);text-underline-offset:4px}
+a:hover{text-decoration-thickness:2px}
+small,footer,.meta{color:var(--muted);font-size:14px}
+.meta,nav,.row{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}
+.row{justify-content:space-between}
+strong,summary,output{color:var(--green)}
+nav{padding:14px 0;border-block:1px solid var(--line);margin:24px 0 0;font-size:15px}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline}
+#search{flex:1;min-width:145px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;color:inherit;background:var(--paper);font:inherit}
+article,.page,.check{margin-top:12px;background:var(--paper);border-radius:12px;border:1px solid var(--line);padding:18px clamp(14px,3vw,24px)}
+article .meta{margin:0 0 5px}
+.overview{background:var(--tint);border:none;font-size:17px}
+.overview p{margin:0}
+blockquote{padding-left:15px;border-left:3px solid var(--green);font-size:15px;color:var(--muted)}
+summary,label{cursor:pointer}
+summary{font-weight:600}
+summary small{font-weight:400;margin-left:10px}
+article details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;font-size:15px}
+.experiment{padding:10px 14px;background:var(--tint);border-radius:8px;font-size:15px}
+#lab{font-variant-numeric:tabular-nums;scroll-margin:16px}
+#rank{flex:1;min-width:120px;cursor:pointer}
+#lab label{margin-top:10px}
+#result{font-size:18px}
+button[data-rank]{margin-left:8px;padding:2px 10px;border:1px solid var(--green);border-radius:6px;color:var(--green);background:var(--paper);font:inherit;cursor:pointer}
+.choice{display:block;margin-top:6px}
+input{accent-color:var(--green)}
+.check{display:flex;align-items:baseline;gap:12px;padding-block:12px}
+input[type=checkbox]{accent-color:var(--green);transform:scale(1.2)}
+input:checked+span{color:var(--muted);text-decoration:line-through}
+.page:target{border-color:var(--green)}
+.page p{font-family:Georgia,"Songti SC",serif}
+footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line)}
+[hidden]{display:none!important}
+@media print{
+  :root{color-scheme:light;--ink:#111;--muted:#444;--green:#153b35;--line:#bbb;--bg:white;--paper:white;--tint:white}
+  body{font-size:10.5pt;line-height:1.55}
+  main{padding:0;max-width:none}
+  h1{font-size:19pt}h2{font-size:15pt;margin:16px 0 4px}h3{font-size:12pt}
+  article,.check{padding:8px 0;border:0;border-bottom:1px solid #ccc;border-radius:0;margin:0;break-inside:avoid}
+  .overview{font-size:11pt}h1,h2,h3{break-after:avoid}
+  nav,#source,.transcript,output,#results,footer,#rank,button[data-rank]{display:none!important}
+  [data-item][hidden],section[hidden]{display:block!important}
+  a{color:inherit;text-decoration:none}
+}</style></head>
+<body><main>
+<header>
+  <div class="row"><strong>论文笔记</strong><small>1 页原文 · 1 条笔记</small></div>
+  <h1>LoRA 如何减少微调参数？一则教学算例</h1><div class="meta">粘贴文本</div>
+
+</header>
+<nav aria-label="本页导航">
+  <a href="#guide">导读</a><a href="#notes">笔记</a>
+  <a href="#review">自测</a><a href="#source">原文</a>
+  <input hidden type="search" id="search" placeholder="搜索导读、笔记和原文" aria-label="全文搜索">
+  <small role="status" id="results"></small>
+</nav>
+<section id="guide"><h2>论文导读</h2>
+  <article class="overview" data-item><p>本地演示 · 只训练两个小矩阵，怎样得到和原权重一样大的更新量？拖动下方滑块，对比秩为 8 和 16 的两种情况。</p></article>
+  <article data-item id="lab">
+  <h3>LoRA · 低秩更新算例</h3>
+  <small>以单个 4096 × 4096 权重矩阵为例，不计偏置。</small>
+  <label class="row"><strong id="rank-label">秩 r = 8</strong>
+    <input type="range" min="0" max="6" step="1" value="2" id="rank" aria-valuetext="秩 8">
+  </label>
+  <p id="formula">(4096 × 8) × (8 × 4096)</p>
+  <p class="experiment" aria-live="polite"><strong id="result">65,536 个可训练参数，占原矩阵的 1/256</strong></p>
+</article>
+  <article data-item>
+      <div class="meta"><a href="#page-1">第 1 页</a></div>
+      <h3>小矩阵如何改动大矩阵</h3><p>把两个矩阵相乘，内侧的维度 r 被求和消去，外侧的两个 4096 留下。因此计算得到的更新量能直接加到原权重上。</p>
+      <details><summary>分步讲解</summary><ol><li>冻结 W0，保留原来的 4096 × 4096 个参数。</li><li>训练 B 和 A，共有 2 × 4096 × r 个参数。</li><li>相乘得到 ΔW，再与 W0 相加。</li></ol></details>
+      <blockquote>忽略缩放系数和偏置，记 ΔW = BA。</blockquote>
+    </article>
+<article data-item>
+      <div class="meta"><a href="#page-1">第 1 页</a></div>
+      <h3>参数省了，显存也同比例下降吗？</h3><p>秩为 8 时，可训练参数量占原矩阵的 1/256。总显存不能按这个比例缩减，因为冻结的权重依然占用显存，激活值还取决于批大小和序列长度。</p>
+
+      <blockquote>可训练参数的比例不能直接代表训练显存的比例。</blockquote>
+    </article>
+</section>
+<section id="notes"><h2>阅读笔记</h2><article data-item>
+      <div class="meta"><strong>讨论记录 · 第 2 轮 · 会话事件 #27</strong><a href="#page-1">第 1 页</a></div>
+      <h3>可训练参数减半，显存也会减半吗？</h3><p>本地演示 · 秩为 16 时，可训练参数量占原矩阵的 1/128。总显存不能按这个比例缩减，因为冻结的权重依然占用显存，激活值还取决于批大小和序列长度。 对照实验应固定模型、精度、批大小和序列长度。</p>
+      <p class="experiment">LoRA 示例 · 单个 4096 × 4096 矩阵，秩 r = 16，新增可训练参数 131,072 个。<button hidden type="button" data-rank="16" aria-controls="lab">回放 r = 16</button></p>
+
+    </article></section>
+<section id="review"><div class="row"><h2>自测问题</h2><output></output></div><article data-item>
+    <h3>当 r = 8 时，A 和 B 合计有多少个可训练参数？</h3>
+    <label class="choice"><input type="radio" name="quiz-0"> A. 32,768</label>
+<label class="choice"><input type="radio" name="quiz-0"> B. 65,536</label>
+<label class="choice"><input type="radio" name="quiz-0"> C. 16,777,216</label>
+    <details><summary>查看答案和解析</summary>
+      <p><strong>参考答案 B</strong>　<a href="#page-1">第 1 页</a></p><p>每个小矩阵有 4096 × 8 个参数。两个矩阵合计 65,536 个。</p>
+    </details></article>
+<label data-item class="check"><input type="checkbox"><span>把秩从 8 改成 16，可训练参数如何变化？</span></label>
+<label data-item class="check"><input type="checkbox"><span>比较训练显存时应该固定哪些条件？</span></label></section>
+<section id="source"><h2>论文原文</h2><details data-item class="page" id="page-1">
+      <summary>第 1 页<small>376 字符</small></summary>
+      <p>LoRA 如何减少微调参数？一则教学算例
+
+摘要
+微调时，可以冻结预训练权重 W0，只学习任务所需的更新量。LoRA 用两个小矩阵的乘积表示这个更新量。以下数字来自一个简化的单层算例。
+
+方法
+忽略缩放系数和偏置，记 ΔW = BA。原矩阵 W0 的大小为 4096 × 4096。若秩为 r，B 的大小为 4096 × r，A 的大小为 r × 4096。两者相乘得到与 W0 相同形状的矩阵。
+
+计算
+当 r = 8 时，两个小矩阵合计有 65,536 个可训练参数，占原矩阵 16,777,216 个参数的 1/256。若将秩加倍到 16，可训练参数也加倍到 131,072 个。
+
+局限性
+可训练参数的比例不能直接代表训练显存的比例。显存还要容纳冻结的权重、中间激活、梯度和优化器状态。比较两种方案时，需要保持模型、精度、批大小和序列长度一致。</p></details></section>
+<footer>离线阅读版 · 打印时仅保留导读、笔记和自测问题。复习进度仅在当前页面保留。</footer>
+</main><script>
+const input = document.getElementById('search')
+const items = Array.from(document.querySelectorAll('[data-item]'))
+function filter(){
+  const q = input.value.trim().toLowerCase()
+  let count = 0
+  for(const el of items){
+    el.hidden = q !== '' && !el.textContent.toLowerCase().includes(q)
+    if(!el.hidden) count++
+  }
+  for(const part of document.querySelectorAll('section')){
+    part.hidden = !part.querySelector('[data-item]:not([hidden])')
+  }
+  document.getElementById('results').textContent = q ? '找到 ' + count + ' 项' : ''
+}
+input.hidden = false
+input.addEventListener('input', filter)
+function reveal(){
+  const target = document.getElementById(location.hash.slice(1))
+  if(!target) return
+  if(target.hidden || target.closest('[hidden]')){ input.value = ''; filter() }
+  if(target.matches('.page')) target.open = true
+  target.scrollIntoView({block:'start'})
+}
+window.addEventListener('hashchange', reveal)
+document.addEventListener('click', e => {
+  if(e.target.hash && e.target.hash === location.hash) reveal()
+})
+reveal()
+const checks = Array.from(document.querySelectorAll('#review [data-item]'))
+function progress(){
+  const meter = document.querySelector('output')
+  if(meter) meter.textContent = '已复习 ' + checks.filter(item => item.querySelector(':checked')).length + ' / ' + checks.length
+}
+for(const item of checks) item.addEventListener('change', progress)
+progress()
+const slider = document.getElementById('rank')
+if(slider){
+  function updateRank(){
+    const rank = 2 ** (Number(slider.value) + 1)
+    slider.setAttribute('aria-valuetext', '秩 ' + rank)
+    document.getElementById('rank-label').textContent = '秩 r = ' + rank
+    document.getElementById('formula').textContent = '(4096 × ' + rank + ') × (' + rank + ' × 4096)'
+    document.getElementById('result').textContent = (8192 * rank).toLocaleString('zh-CN') +
+      ' 个可训练参数，占原矩阵的 1/' + (2048 / rank)
+  }
+  slider.addEventListener('input', updateRank)
+  updateRank()
+  for(const button of document.querySelectorAll('button[data-rank]')){
+    button.hidden = false
+    button.addEventListener('click', () => {
+      input.value = ''
+      filter()
+      slider.value = String(Math.log2(Number(button.dataset.rank)) - 1)
+      updateRank()
+      slider.focus({preventScroll:true})
+      document.getElementById('lab').scrollIntoView({block:'center'})
+    })
+  }
+}</script></body></html>

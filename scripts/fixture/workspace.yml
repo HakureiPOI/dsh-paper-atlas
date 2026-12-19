@@ -1,0 +1,11 @@
+# Development only. The launcher links this checkout into a temporary Web profile.
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js dshHomePath('documents')
+- id: agent-default-model
+  config:
+    provider: paper-atlas-test
+    model: local-stub
+- insert:
+    - id: paper-atlas-test-model
+      name: './mock.mjs'

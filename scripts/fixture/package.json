@@ -1,0 +1,8 @@
+{
+  "name": "paper-atlas-test-model",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.4 <0.4.0-0"
+  }
+}

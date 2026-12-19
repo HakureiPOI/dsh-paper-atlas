@@ -1,0 +1,82 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { Notebook } from './lib/notebook.js'
+import { renderMarkdown, renderHtml } from './lib/export.js'
+import { observeTurns } from './lib/turns.js'
+
+export const name = 'dsh-paper-atlas'
+export const inject = ['sessions', 'webServer', 'agents', 'llm']
+
+const limit = 28 * 1024 * 1024
+async function body(req) {
+  const chunks = []
+  let bytes = 0
+  for await (const chunk of req) {
+    bytes += chunk.length
+    if (bytes > limit) throw new Error('文件过大，请上传不超过 20 MiB 的 PDF。')
+    chunks.push(chunk)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  catch { throw new Error('无法读取请求。') }
+}
+
+export function apply(ctx) {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  const books = new Map()
+  const get = id => {
+    if (!books.has(id)) books.set(id, new Notebook(ctx, home, id))
+    return books.get(id)
+  }
+  const observe = observeTurns((id, question) => {
+    const book = get(id)
+    book.suggest(question)
+    return book.destination() ?? null
+  }, (id, turn, target) => books.get(id)?.capture(turn, target))
+  ctx.on('session/event', (session, event) => {
+    try { observe(session, event) }
+    catch {
+      const book = books.get(session.id)
+      if (book) { book.error = '本地记录失败，请检查存储目录。'; book.touch() }
+    }
+  }, { global: true })
+  ctx.on('session/disposed', session => {
+    books.get(session.id)?.dispose()
+    books.delete(session.id)
+  }, { global: true })
+  ctx.effect(() => () => {
+    for (const book of books.values()) book.dispose()
+    books.clear()
+  }, 'paper-atlas: stop background jobs')
+
+  async function handler(req, res, peer) {
+    const send = (code, value) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify(value))
+    }
+    if (peer?.principal?.kind !== 'owner') return send(403, { error: '仅限本机工作区所有者使用。' })
+    if (req.method !== 'POST') return send(405, { error: '请使用 POST。' })
+    if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(415, { error: '需要 JSON。' })
+    if (Number(req.headers['content-length']) > limit) return send(413, { error: 'PDF 不能超过 20 MiB。' })
+    try {
+      const input = await body(req)
+      const id = input?.session
+      if (typeof id !== 'string' || !id || id.length > 256 || !ctx.sessions.get(id)) {
+        return send(404, { error: '请先打开一个 DSH 会话。' })
+      }
+      const book = get(id)
+      if (input.action === 'open') await book.open(input)
+      else if (input.action === 'export') {
+        if (!book.doc || input.paper !== book.doc.paper.id) throw new Error('请重新选择论文。')
+        const render = input.format === 'html' ? renderHtml : renderMarkdown
+        return send(200, { content: render(book.doc, { includeTranscript: input.includeTranscript === true }) })
+      } else if (input.action !== 'state') book.update(input)
+      send(200, book.view(input.since, input.summary))
+    } catch (error) {
+      const message = /[\u4e00-\u9fff]/.test(error.message) && !error.code ? error.message : '操作未完成，请检查数据与本地存储权限。'
+      send(400, { error: message })
+    }
+  }
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/paper-atlas/v1', auth: 'required', handler,
+  }), 'paper-atlas: owner API')
+}

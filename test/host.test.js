@@ -1,0 +1,390 @@
+import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough, Readable } from 'node:stream'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { apply } from '../index.js'
+
+const article = { kind: 'text', data: '样本分析\n摘要\n比较两种方法。\f实验结果\n差异为 5。', record: true }
+const owner = { principal: { kind: 'owner' } }
+
+// Exercise the registered route and session listeners without a network server or profile.
+function mount(t) {
+  const home = mkdtempSync(join(tmpdir(), 'paper-atlas-host-'))
+  const listeners = new Map()
+  const sessions = new Map(['alpha', 'beta'].map(id => [id, { id, header: {} }]))
+  const disposers = []
+  let route
+  const ctx = {
+    sessions,
+    agents: { get: () => ({ model: { current: () => ({ provider: 'mock', model: 'test' }) } }) },
+    llm: { prepareCall: t.mock.fn(async () => { throw new Error('unexpected model call') }) },
+    on(name, listener) { listeners.set(name, listener) },
+    effect(start) { disposers.push(start()) },
+    webServer: { register(value) { route = value; return () => { route = undefined } } },
+  }
+  t.after(() => {
+    for (const dispose of disposers.reverse()) dispose()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const previous = process.env.DSH_HOME
+  try {
+    process.env.DSH_HOME = home
+    apply(ctx)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+  assert.equal(route.path, '/paper-atlas/v1')
+  assert.equal(route.auth, 'required')
+
+  async function api(action, fields = {}, code = 200, peer = owner) {
+    const bytes = Buffer.from(JSON.stringify({ action, session: 'alpha', ...fields }))
+    const req = Readable.from([bytes.subarray(0, 9), bytes.subarray(9)])
+    req.method = 'POST'
+    req.headers = { 'content-type': 'application/json; charset=utf-8', 'content-length': String(bytes.length) }
+    let status, result
+    await route.handler(req, {
+      writeHead(n) { status = n },
+      end(data) { result = JSON.parse(data) },
+    }, peer)
+    assert.equal(status, code, JSON.stringify(result?.error))
+    return result
+  }
+
+  function turn(n, question, answer, { session = 'alpha', reason = 'completed', interrupted, source = 'user' } = {}) {
+    const target = sessions.get(session)
+    let seq = n * 10
+    const emit = (type, data) => listeners.get('session/event')(target, { type, data, seq: ++seq, time: 100000 + seq })
+    const text = value => ({ type: 'text', text: value })
+    emit('turn/start', { turn: n })
+    emit('user/message', { role: 'user', source: { kind: 'runtime-context' }, content: [text('背景注入')] })
+    emit('user/message', { role: 'user', source: { kind: source }, content: [text(question)] })
+    emit('tool/result', { content: [text('工具输出')] })
+    emit('assistant/message', {
+      turn: n, step: 1, interrupted,
+      message: { role: 'assistant', content: [{ type: 'reasoning', text: '隐藏内容' }, text(answer)] },
+    })
+    emit('turn/end', { turn: n, reason: { kind: reason } })
+  }
+
+  function reopen() {
+    listeners.get('session/disposed')(sessions.get('alpha'))
+    sessions.set('alpha', { id: 'alpha', header: {} })
+  }
+  const emit = (type, data, seq) => listeners.get('session/event')(sessions.get('alpha'), { type, data, seq, time: 100000 + seq })
+  return { home, ctx, api, turn, reopen, emit }
+}
+
+test('reuses a legacy session in place and understands old and new citation markers', async t => {
+  const { home, api, turn, reopen } = mount(t)
+  const { doc } = await api('open', article)
+  const id = doc.paper.id
+  turn(1, '改名前的讨论', '旧笔记')
+  reopen()
+  const atlas = join(home, 'paper-atlas')
+  const legacy = join(home, 'paperlens')
+  renameSync(atlas, legacy)
+  const md = join(legacy, readdirSync(legacy)[0], id, 'notes.md')
+  writeFileSync(md, '我校订的旧笔记')
+  turn(2, '[PaperLens:' + id + ':p2:r16] 旧链接', '旧定位')
+  turn(3, '[PaperAtlas:' + id + ':p1:r8] 新链接', '新定位')
+  reopen()
+  const notes = (await api('state')).doc.notes
+  assert.deepEqual(notes.map(n => n.title), ['改名前的讨论', '旧链接', '新链接'])
+  assert.deepEqual(notes.slice(1).map(n => [n.page, n.snapshot.rank]), [[2, 16], [1, 8]])
+  assert.equal(readFileSync(md, 'utf8'), '我校订的旧笔记')
+  assert.equal(existsSync(atlas), false)
+  await api('open', { ...article, session: 'beta' })
+  assert.equal(readdirSync(atlas).length, 1)
+})
+
+test('switching paper or starting recording mid-answer cannot capture an earlier question', async t => {
+  const { api, emit } = mount(t)
+  for (const turn of [1, 2]) {
+    emit('turn/start', { turn }, turn * 10)
+    emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '先前的问题' }] }, turn * 10 + 1)
+    await api('open', { ...article, data: '新论文' + turn })
+    emit('assistant/message', { message: { content: [{ type: 'text', text: '先前的答复' }] } }, turn * 10 + 2)
+    emit('turn/end', { turn, reason: { kind: 'completed' } }, turn * 10 + 3)
+    assert.deepEqual((await api('state')).doc.notes, [])
+  }
+})
+
+test('an opt-in before the first arXiv link captures the initiating turn only after import', async t => {
+  const { api, turn } = mount(t)
+  const finish = deferredPaper(t)
+  await api('settings', { auto: true, record: true, ai: false })
+  turn(1, '还没选论文', '略过')
+  turn(2, '一起读 arXiv:1706.03762', '第一条讨论')
+  await finish()
+  const current = await api('state')
+  assert.equal(current.autoOpened, '1706.03762')
+  assert.deepEqual(current.doc.notes.map(n => n.answer), ['第一条讨论'])
+  const { id } = current.doc.paper
+  turn(3, '[PaperAtlas:' + id + ':p1] 引用 arXiv:2402.12345，是什么意思？', '这是文内引用')
+  assert.equal((await api('state')).doc.notes.at(-1).answer, '这是文内引用')
+})
+
+test('unbound conversations only suggest arXiv, without network, disk or model requests', async t => {
+  const { home, ctx, api, turn } = mount(t)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('unexpected download'))
+  await api('state', {}, 403, { principal: { kind: 'guest' } })
+  await api('state', { session: 'missing' }, 404)
+  turn(1, '请解读 arXiv:1706.03762', '答复')
+  const result = await api('state')
+  assert.equal(result.candidate, '1706.03762')
+  assert.equal(result.doc, null)
+  assert.equal(result.record, false)
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+  assert.deepEqual(readdirSync(home), [])
+})
+
+test('records only completed, visible human turns once, with paper, session and page boundaries', async t => {
+  const { ctx, api, turn } = mount(t)
+  const { doc, version } = await api('open', article)
+  const tag = '[PaperAtlas:' + doc.paper.id + ':p2:r16]'
+  assert.equal((await api('state', { since: version })).doc, undefined)
+  assert.equal((await api('state', { summary: true })).doc, undefined)
+  turn(1, tag + ' 差异是多少？', '数值是 5。')
+  turn(1, tag + ' 差异是多少？', '重复事件')
+  turn(2, '中止的问题', '不完整', { reason: 'aborted', interrupted: true })
+  turn(3, '失败的问题', '错误', { reason: 'error' })
+  turn(4, '自动消息', '非人工对话', { source: 'runtime-context' })
+  turn(5, '[PaperAtlas:000000000000000000000000:p2] 旧论文', '另一篇文章')
+  turn(6, '另一会话', '另一答复', { session: 'beta' })
+  ctx.sessions.set('child', { id: 'child', header: { origin: 'subagent' } })
+  await api('open', { ...article, session: 'child' })
+  turn(7, '子任务', '子任务输出', { session: 'child' })
+  const state = await api('state', { since: version })
+  assert.equal(state.doc.notes.length, 1)
+  const [note] = state.doc.notes
+  assert.equal(note.page, 2)
+  assert.deepEqual(note.snapshot, { rank: 16 })
+  assert.equal(note.title, '差异是多少？')
+  assert.equal(note.answer, '数值是 5。')
+  assert.doesNotMatch(JSON.stringify(note), /背景注入|工具输出|隐藏内容/)
+  assert.equal((await api('state', { session: 'beta' })).active, false)
+  assert.deepEqual((await api('state', { session: 'child' })).doc.notes, [])
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+})
+
+test('pause, resume, duplicate handling and personal edits survive session disposal and paper switching', async t => {
+  const { api, turn, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  await api('settings', { record: false, auto: false, ai: false })
+  reopen()
+  turn(1, '暂停期间', '跳过')
+  assert.equal((await api('state')).record, false)
+  await api('settings', { record: true })
+  turn(2, '继续记录', '此处保留')
+  reopen()
+  turn(2, '重放', '不重复')
+  const { doc } = await api('state')
+  assert.deepEqual(doc.notes.map(n => n.question), ['继续记录'])
+  const { id } = doc.notes[0]
+  await api('save', { paper, id, kind: 'idea', title: '实验想法', body: '再做一轮对照' })
+  await api('open', { ...article, data: '第二篇论文' })
+  await api('remove', { paper, id }, 400)
+  await api('export', { paper }, 400)
+  assert.deepEqual((await api('state')).doc.notes, [])
+  const restored = (await api('open', article)).doc.notes[0]
+  assert.equal(restored.body, '再做一轮对照')
+  assert.equal(restored.edited, true)
+  await api('remove', { paper, id })
+  reopen()
+  assert.deepEqual((await api('state')).doc.notes, [])
+})
+
+test('an opted-in arXiv download failure leaves the previous paper and notes intact', async t => {
+  const { api, turn } = mount(t)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  const { doc } = await api('open', article)
+  turn(1, '当前论文', '讨论内容')
+  await api('settings', { auto: true, record: true })
+  turn(2, '读 arXiv:1706.03762', '另一篇论文的讨论')
+  await setImmediate()
+  const state = await api('state')
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(fetch.mock.calls[0].arguments[0], 'https://arxiv.org/pdf/1706.03762')
+  assert.match(state.error, /arXiv/)
+  assert.equal(state.importing, false)
+  assert.equal(state.doc.paper.id, doc.paper.id)
+  assert.deepEqual(state.doc.notes.map(n => n.question), ['当前论文'])
+})
+
+// Delay the network response until the desired turns/settings have been observed.
+// Mock only the PDF conversion process, so these queue tests also run without Poppler.
+function deferredPaper(t) {
+  const response = Promise.withResolvers()
+  const fetch = t.mock.method(globalThis, 'fetch', () => response.promise)
+  const convert = t.mock.method(childProcess, 'execFile', (_command, _args, _options, done) => {
+    const stdin = new PassThrough()
+    stdin.once('finish', () => done(null, '新论文\n新的摘要。', ''))
+    return { stdin }
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    convert.mock.restore()
+    syncBuiltinESMExports()
+  })
+  return async () => {
+    assert.equal(fetch.mock.callCount(), 1)
+    response.resolve(new Response('%PDF-1.4 mocked'))
+    await setImmediate()
+  }
+}
+
+test('automatic import preserves ordered turns and untagged follow-ups, excluding replays and other papers', async t => {
+  const { api, turn, reopen } = mount(t)
+  const finish = deferredPaper(t)
+  await api('open', { ...article, auto: true })
+  turn(1, '读 arXiv:1706.03762', '最初的问题')
+  assert.equal((await api('state')).importing, true)
+  turn(2, '它的主要方法呢？', '无编号追问')
+  turn(2, '它的主要方法呢？', '重复事件')
+  turn(3, 'arXiv:1706.03762 有哪些限制？', '带编号追问')
+  turn(4, 'arXiv:2402.12345 有哪些限制？', '另一篇论文')
+  await finish()
+  const state = await api('state')
+  assert.equal(state.importing, false)
+  assert.equal(state.doc.paper.source, 'https://arxiv.org/abs/1706.03762')
+  assert.deepEqual(state.doc.notes.map(n => n.answer), ['最初的问题', '无编号追问', '带编号追问'])
+  reopen()
+  assert.deepEqual((await api('state')).doc.notes, state.doc.notes)
+})
+
+test('turning off automatic import while downloading wins even when recording and AI stay enabled', async t => {
+  const { ctx, api, turn, reopen } = mount(t)
+  const finish = deferredPaper(t)
+  const { doc } = await api('open', article)
+  await api('settings', { auto: true, record: true, ai: true })
+  turn(1, '读 arXiv:1706.03762', '已取消的导入')
+  assert.equal((await api('state')).importing, true)
+  await api('settings', { auto: false })
+  await finish()
+  const state = await api('state')
+  assert.equal(state.importing, false)
+  assert.equal(state.error, '')
+  assert.equal(state.auto, false)
+  assert.equal(state.record, true)
+  assert.equal(state.ai, true)
+  assert.deepEqual(state.doc, doc)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+  reopen()
+  const restored = await api('state')
+  assert.equal(restored.auto, false)
+  assert.deepEqual(restored.doc, doc)
+})
+
+test('persisted exports match the owner API and a manual Markdown edit is preserved', async t => {
+  const { home, api, turn, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  turn(1, '这一点怎么理解？', '原始回答文本')
+  const { id } = (await api('state')).doc.notes[0]
+  await api('save', { id, paper, title: '我的记录', body: '精简观点', kind: 'discussion' })
+  const root = join(home, 'paper-atlas')
+  const dir = join(root, readdirSync(root)[0], paper)
+  const read = file => readFileSync(join(dir, file), 'utf8')
+  for (const format of ['md', 'html']) {
+    const { content } = await api('export', { paper, format })
+    assert.equal(read('notes.' + format), content)
+    assert.match(content, /精简观点/)
+    assert.doesNotMatch(content, /原始回答文本/)
+    assert.match((await api('export', { paper, format, includeTranscript: true })).content, /原始回答文本/)
+  }
+  writeFileSync(join(dir, 'notes.md'), '外部编辑内容')
+  await api('save', { paper, page: 1, title: '独立想法', body: '手动笔记', kind: 'personal' })
+  reopen()
+  const { doc } = await api('state')
+  assert.equal(doc.externalEdit, true)
+  assert.equal(read('notes.md'), '外部编辑内容')
+  assert.match(read('notes.generated.md'), /手动笔记/)
+  assert.deepEqual(JSON.parse(read('state.json')), doc)
+})
+
+test('model results do not overwrite manual edits and pausing cancels queued work', async t => {
+  const { ctx, api, turn } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const blocked = Promise.withResolvers()
+  let pendingSignal
+  ctx.llm.prepareCall.mock.mockImplementation(async (config, signal) => {
+    pendingSignal = signal
+    return {
+      config,
+      async *stream() {
+        await blocked.promise
+        const text = JSON.stringify({ kind: 'discussion', title: '模型标题', body: '模型结论', page: null })
+        yield { type: 'text-delta', index: 0, text }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }
+  })
+  await api('settings', { ai: true })
+  turn(1, '提问一', '回答一')
+  const pending = await api('state')
+  assert.equal(pending.busy, 1)
+  await api('save', { paper, id: pending.doc.notes[0].id, title: '人工标题', body: '人工判断' })
+  blocked.resolve()
+  await setImmediate()
+  assert.equal((await api('state')).doc.notes[0].body, '人工判断')
+  turn(2, '提问二', '回答二')
+  await setImmediate()
+  assert.equal((await api('state')).doc.notes[1].body, '模型结论')
+  ctx.llm.prepareCall.mock.mockImplementation(async (_, signal) => {
+    pendingSignal = signal
+    return new Promise(() => {})
+  })
+  turn(3, '提问三', '回答三')
+  turn(4, '提问四', '回答四')
+  await setImmediate()
+  assert.equal(pendingSignal.aborted, false)
+  const paused = await api('settings', { record: false })
+  assert.equal(pendingSignal.aborted, true)
+  assert.equal(paused.busy, 0)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 3)
+  assert.match(paused.doc.notes.at(-1).body, /回答四/)
+})
+
+test('guide generation and retrying a local note use the active session and survive reopening', async t => {
+  const { ctx, api, turn, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  turn(1, '样本是多少？', '数量未知。')
+  const [note] = (await api('state')).doc.notes
+  assert.equal(note.fallback, true)
+  await api('analyze', { paper }, 400)
+  const guide = {
+    overview: '对比两种方法',
+    sections: [{ title: '实验效果', body: '差异为 5。', page: 2, quote: '差异为 5。', steps: ['比较两组数据'] }],
+    questions: ['适用条件是什么？'],
+    quiz: [{ question: '实验差异是多少？', choices: ['3', '5', '8'], answer: 1, explanation: '原文给出差值。', page: 2 }],
+  }
+  const modelNote = { title: '样本数', kind: 'question', body: '需要核对样本数。', page: null }
+  const requests = []
+  ctx.llm.prepareCall.mock.mockImplementation(async config => ({
+    config,
+    async *stream(options) {
+      requests.push(options.sessionId)
+      const output = requests.length === 1 ? guide : modelNote
+      yield { type: 'text-delta', index: 0, text: JSON.stringify(output) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  await api('settings', { ai: true })
+  await api('analyze', { paper })
+  await api('retry', { paper, id: note.id })
+  await setImmediate()
+  assert.deepEqual(requests, ['alpha', 'alpha'])
+  reopen()
+  const { doc } = await api('state')
+  assert.deepEqual(doc.guide, guide)
+  assert.equal(doc.notes[0].id, note.id)
+  assert.equal(doc.notes[0].body, modelNote.body)
+  assert.equal(doc.notes[0].fallback, false)
+  assert.match((await api('export', { paper, format: 'html' })).content, /实验差异是多少？/)
+})
