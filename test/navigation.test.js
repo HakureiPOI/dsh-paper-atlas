@@ -10,6 +10,17 @@ runInNewContext(readFileSync(new URL('../client.history.js', import.meta.url), '
 
 const p = i => ({ number: 1, i, mode: 'pair', zoom: 130, lang: 'both', offsets: { text: .3 } })
 
+test('zoomed original follows the visible column for reading, bookmarks and excerpts', () => {
+  const box = (x, y) => ({ x, y, w: .4, h: .25 })
+  const rows = [{ boxes: [box(.05, .1)] }, { boxes: [box(.05, .4)] },
+    { crop: box(.55, .1) }, { boxes: [box(.55, .4)] }]
+  assert.equal(helpers.rowAt(rows, .2, 0, 1), 0)
+  assert.equal(helpers.rowAt(rows, .2, .53, 1), 2)
+  assert.equal(helpers.rowAt(rows, .6, .53, 1), 3)
+  assert.equal(helpers.rowAt(rows, .8, 0, .45), 1)
+  assert.equal(helpers.rowAt([], .5, 0, 1), 0)
+})
+
 test('history snapshots follow jumps, scroll changes the return point, a new branch clears forward', () => {
   const log = helpers.trail()
   const origin = p(1), afterScroll = p(12)

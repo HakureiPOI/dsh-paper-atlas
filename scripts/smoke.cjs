@@ -85,6 +85,7 @@ async function run() {
     await panel.locator('.pa-text-view').evaluate(view => { view.scrollTop = 0 })
     await page.waitForFunction(() => document.querySelector('.pa-pager select').value === '1')
     await panel.getByRole('button', { name: '文章大纲' }).click()
+    await panel.getByRole('button', { name: '书签', exact: true }).click()
     await panel.locator('.pa-bookmarks .pa-toc-item').first().click()
     assert.equal(await pageNo.inputValue(), '2')
     await panel.getByRole('button', { name: '后退', exact: true }).click()

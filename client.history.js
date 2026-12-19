@@ -77,6 +77,22 @@ window.__ModuleLoader__.load({
       }
       return result
     }
-    return { valid, same, trail, useNavigation, offsets }
+    // Pages use column reading order. When zoomed, a row in a different
+    // column can be vertically aligned but completely outside the viewport.
+    function rowAt(rows, y, left, right) {
+      let fallback, last
+      for (const [i, row] of rows.entries()) {
+        const boxes = row.crop ? [row.crop] : row.boxes || []
+        const end = boxes.at(-1)
+        if (!end) continue
+        if (end.y + end.h >= y) fallback ??= i
+        if (boxes.some(b => b.x < right && b.x + b.w > left)) {
+          if (end.y + end.h >= y) return i
+          last = i
+        }
+      }
+      return last ?? fallback ?? Math.max(0, rows.length - 1)
+    }
+    return { valid, same, trail, useNavigation, offsets, rowAt }
   },
 })
