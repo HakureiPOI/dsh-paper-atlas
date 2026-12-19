@@ -85,7 +85,25 @@ window.__ModuleLoader__.load({
       return { preview, props, panel, cancel, close, leave, choose }
     }
 
-    function components({ btn, icon, glyph, typeset, Illustration }) {
+    // The page raster is shared with the PDF view. Only the selected crop
+    // leaves the viewer, even when the entire page is cached.
+    async function cropPNG(item, model) {
+      const asset = await model.fetchPage(item.number, () => true)
+      if (!asset?.image) throw Error('页面还未加载')
+      const image = new Image()
+      image.src = asset.image
+      await image.decode()
+      const { x, y, w, h } = item.row.crop
+      const canvas = document.createElement('canvas')
+      const left = Math.floor(x * image.naturalWidth), top = Math.floor(y * image.naturalHeight)
+      canvas.width = Math.ceil((x + w) * image.naturalWidth) - left
+      canvas.height = Math.ceil((y + h) * image.naturalHeight) - top
+      canvas.getContext('2d').drawImage(image, -left, -top)
+      return new Promise((resolve, reject) => canvas.toBlob(blob =>
+        blob ? resolve(blob) : reject(Error('无法导出图片')), 'image/png'))
+    }
+
+    function components({ btn, icon, glyph, typeset, Illustration, saveFile }) {
       function copyOf(item, model) {
         const target = model.targets[item.id]
         const caption = model.byId.get(target?.caption)
@@ -102,7 +120,7 @@ window.__ModuleLoader__.load({
           pair?.[other] && pair[other] !== row.text && h('span', { className: 'pa-ref-secondary', lang: other },
             typeset(pair[other], model.math, '')))
       }
-      function Body({ item, model }) {
+      function Body({ item, model, compact }) {
         const target = model.targets[item.id]
         const caption = copyOf(item, model)
         const context = model.byId.get(item.number + '-' + (item.i + 1))
@@ -111,13 +129,23 @@ window.__ModuleLoader__.load({
             page: model.pages.get(item.number), row: item.row, fetchPage: model.fetchPage, expand: model.expand,
           }),
           (!item.row.crop || caption !== item) && h(Text, { item: caption, model }),
-          ['section', 'equation', 'formal'].includes(target?.kind) && context?.row.kind === 'body' &&
+          !compact && ['section', 'equation', 'formal'].includes(target?.kind) && context?.row.kind === 'body' &&
             h(Text, { item: context, model }))
       }
       function Actions({ item, model, jump, children }) {
         const target = model.targets[item.id]
         const source = copyOf(item, model).row.text || target?.label || '原图'
         const label = target?.label || '选中段落'
+        async function image(download) {
+          try {
+            if (download) saveFile(await cropPNG(item, model), label + '-p' + item.number + '-' + (item.i + 1) + '.png')
+            else {
+              if (!navigator.clipboard?.write || !window.ClipboardItem) throw Error()
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': cropPNG(item, model) })])
+              model.flash('原图已复制。')
+            }
+          } catch { model.flash(download ? '原图导出失败，请稍后重试。' : '无法复制图片，可下载 PNG。') }
+        }
         const copy = async () => {
           try { await navigator.clipboard.writeText(source); model.flash('已复制引用文本。') }
           catch { model.flash('剪贴板不可用，请选中文本复制。') }
@@ -126,6 +154,8 @@ window.__ModuleLoader__.load({
           btn(h(Fragment, null, glyph('ask'), '追问'), () => model.ask('请解释' + label + '在文中的作用。', item.number, null, source),
             { className: 'pa-quiet', title: '将问题与出处加入输入框' }),
           btn('复制', copy, { className: 'pa-quiet', title: '复制引用文本' }),
+          item.row.crop && icon('copy', '复制原图', () => image(false)),
+          item.row.crop && icon('save', '下载原图', () => image(true)),
           children,
           btn(h(Fragment, null, '跳转', glyph('forward')), jump, { className: 'pa-main', 'aria-label': '跳转至 ' + label }))
       }
@@ -156,10 +186,19 @@ window.__ModuleLoader__.load({
         }, [anchor, sticky])
         if (!target || !item) return null
         return h('div', { className: 'pa-preview', ref: panel, tabIndex: -1, role: 'dialog', 'aria-label': '引用预览',
+          onKeyDown: e => {
+            if (e.altKey || e.metaKey || e.ctrlKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+            e.stopPropagation()
+            e.preventDefault()
+            choose((ids.length + index + (e.key === 'ArrowLeft' ? -1 : 1)) % ids.length)
+          },
           onPointerEnter: cancel, onPointerLeave: leave, onFocus: cancel,
           onPointerDown: () => { cancel(); if (!sticky) choose(index) } },
           h('div', { className: 'pa-ref-head' }, h('strong', null, target.label),
-            h('small', null, '第 ' + item.number + ' 页'), icon('close', '关闭预览', close)),
+            h('small', null, '第 ' + item.number + ' 页'), icon('close', '关闭预览', () => {
+              anchor.focus({ preventScroll: true })
+              close()
+            })),
           ids.length > 1 && h('div', { className: 'pa-ref-tabs' },
             ...ids.map((key, i) => btn(model.targets[key].label, () => choose(i),
               { key, className: 'pa-quiet', 'aria-pressed': index === i }))),

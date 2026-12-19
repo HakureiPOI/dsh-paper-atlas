@@ -1,8 +1,9 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
-  deps: ['./client.history.js', './client.preview.js'],
+  deps: ['./client.history.js', './client.preview.js', './client.index.js'],
   factory(require) {
+    const indexView = require('./client.index.js')
     const previews = require('./client.preview.js')
     const history = require('./client.history.js')
     const { createElement: h, useState, useEffect, useLayoutEffect, useMemo, useRef, Fragment } = require('react')
@@ -21,6 +22,7 @@ window.__ModuleLoader__.load({
 
     const styles = `
     ${previews.styles}
+    ${indexView.styles}
     .paper-atlas{--ink:light-dark(#1b2c2b,#e6efed);--sub:light-dark(#5b706c,#a7bcb7);--edge:light-dark(#dfe7e4,#364744);--pad:light-dark(#f4f7f6,#253330);--teal:light-dark(#056958,#89dec5);--touch:light-dark(#e2f4ed,#1f423a);--base:light-dark(#fff,#191f21);
       color:var(--ink);background:var(--base);box-sizing:border-box;width:100%;height:100%;min-width:0;overflow:auto;overflow-wrap:anywhere;
       font:14px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px clamp(12px,4%,26px) 42px;text-align:left;scrollbar-width:thin}
@@ -226,7 +228,6 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-progress{font-size:12px;background:var(--pad);padding-block:5px;justify-content:flex-start;gap:10px;color:var(--sub)}
     .paper-atlas .pa-progress .pa-link{margin-left:auto}
     .paper-atlas .pa-outline{position:absolute;z-index:3;inset:0 auto 0 0;background:var(--base);width:min(340px,92%);padding:0 13px 24px;overflow:auto;overscroll-behavior:contain;border-right:1px solid var(--edge);box-shadow:8px 0 24px #0c27160e;scrollbar-width:thin}
-    .paper-atlas .pa-outline>.pa-bar{position:sticky;top:0;background:var(--base);padding:10px 6px;margin-bottom:8px;border-bottom:1px solid var(--edge)}
     .paper-atlas .pa-toc-item{display:flex;align-items:baseline;justify-content:space-between;gap:12px;width:100%;border:none;padding:8px 10px;margin-bottom:2px;line-height:1.5;border-radius:5px;background:none;font-weight:600}
     .paper-atlas .pa-toc-item.toc-0{font:bold 15px/1.4 var(--prose);margin-bottom:9px}
     .paper-atlas .pa-toc-item.toc-2,.paper-atlas .pa-toc-item.toc-3{font-weight:400;color:var(--sub);padding-left:24px}
@@ -236,7 +237,7 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-folio{font:12px/1.6 system-ui,sans-serif;color:var(--sub);font-variant-numeric:tabular-nums}
     .paper-atlas .pa-now{min-width:0;flex:1;text-overflow:ellipsis;white-space:nowrap;text-align:center;overflow:hidden;padding-inline:10px}
     @container (min-width:1280px){
-      .paper-atlas .pa-outline{position:relative;flex:0 0 clamp(232px,19cqi,310px);box-shadow:none}
+      .paper-atlas .pa-outline{position:relative;flex:0 0 clamp(270px,21cqi,342px);box-shadow:none}
     }
     @container (max-width:415px){
       .paper-atlas .pa-trail{margin:0 2px 0 0;padding-right:2px}
@@ -497,6 +498,8 @@ window.__ModuleLoader__.load({
     const paths = {
       back: 'M21 12H3m8-8-8 8 8 8', forward: 'M3 12h18m-8-8 8 8-8 8',
       bookmark: 'M6 3h12v18l-6-4-6 4z',
+      gallery: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+      copy: 'M8 8h12v13H8zM15 5V3H3v13h2',
       list: 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
       link: 'M10 14l4-4m-7 1-2 2a4 4 0 0 0 6 6l2-2m-2-10 2-2a4 4 0 0 1 6 6l-2 2',
       prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
@@ -690,6 +693,7 @@ window.__ModuleLoader__.load({
     }
 
     const cards = previews.components({ btn, icon, glyph, typeset, Illustration, saveFile })
+    const { Navigator } = indexView.components({ btn, icon, cards, muted })
     function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send }) {
       const { paper, layout } = doc
       const pages = layout.pages
@@ -723,6 +727,7 @@ window.__ModuleLoader__.load({
       const [chapter, setChapter] = useState('')
       const sheet = useRef(), textView = useRef(), guard = useRef({}), scrollFrame = useRef(0), outlineRef = useRef()
       const openOutline = tools === 'outline'
+      const [category, setCategory] = useState('outline')
       const cursor = useRef(null)
       if (!cursor.current) {
         const pos = { number, i: preference(key + ':row', 0) }
@@ -746,6 +751,10 @@ window.__ModuleLoader__.load({
         show(tools === name ? '' : name)
       }
       const toggleSync = () => { link(!linked); remember('linked', !linked) }
+      function directory(key) {
+        if (!openOutline || category === key) toggle('outline')()
+        setCategory(key)
+      }
       const fetchPage = useMemo(() => {
         const cache = new Map()
         let queue = Promise.resolve()
@@ -807,7 +816,7 @@ window.__ModuleLoader__.load({
             const r = el.getBoundingClientRect(), shift = offsets[pane]
             view.scrollTop += r.top - root.top + shift * (shift < 0 ? view.clientHeight : r.height)
             if (isPdf && Number.isFinite(offsets.left)) view.scrollLeft = offsets.left * view.scrollWidth
-            guard.current[pane] = view.scrollTop
+            guard.current[pane] = { top: view.scrollTop, left: view.scrollLeft }
             return
           }
         }
@@ -833,14 +842,17 @@ window.__ModuleLoader__.load({
         if (gently && offset >= -12 && offset < root.height * .78) return
         const margin = top ? 0 : isPdf ? Math.min(root.height * .22, 125) : 20
         view.scrollTop += offset - margin
-        guard.current[pane] = view.scrollTop
+        guard.current[pane] = { top: view.scrollTop, left: view.scrollLeft }
       }
       function move(pos, from = '', top = false, group) {
         if (!history.valid(pages, pos)) return
         preview.close()
         cancelAnimationFrame(scrollFrame.current)
         cancelAnimationFrame(moveFrame.current)
-        if (!from) nav.jump(snapshot(), { ...pos, mode: pos.mode || mode }, group)
+        if (!from) {
+          nav.jump(snapshot(), { ...pos, mode: pos.mode || mode }, group)
+          if (!group) reader.current?.focus({ preventScroll: true })
+        }
         if (!group) searchGroup.current = null
         if (pos.mode && (!paper.pdf ? pos.mode === 'read' : ['pdf', 'read', 'pair'].includes(pos.mode))) {
           setMode(pos.mode)
@@ -879,7 +891,8 @@ window.__ModuleLoader__.load({
       }
       function sync(pane) {
         const view = pane === 'pdf' ? sheet.current : textView.current
-        if (!view || Math.abs(view.scrollTop - guard.current[pane]) < 1) return
+        const locked = guard.current[pane]
+        if (!view || locked && Math.abs(view.scrollTop - locked.top) < 1 && Math.abs(view.scrollLeft - locked.left) < 1) return
         preview.close()
         guard.current[pane] = undefined
         cancelAnimationFrame(scrollFrame.current)
@@ -898,11 +911,8 @@ window.__ModuleLoader__.load({
           } else {
             const bounds = section.getBoundingClientRect()
             const here = (y - bounds.top) / bounds.height
-            i = p.rows.findIndex(r => {
-              const box = r.crop || r.boxes?.at(-1)
-              return box && box.y + box.h >= here
-            })
-            if (i < 0) i = Math.max(0, p.rows.length - 1)
+            i = history.rowAt(p.rows, here, (rect.left - bounds.left) / bounds.width,
+              (rect.left + view.clientWidth - bounds.left) / bounds.width)
           }
           const pos = { number: n, i }
           if (!history.same(cursor.current, pos)) {
@@ -944,9 +954,6 @@ window.__ModuleLoader__.load({
         }
         if (showText) align(at, 'text', at.i === 0, false, saved)
         setChapter(chapterAt(at)?.id || '')
-        const rail = outlineRef.current
-        const item = rail?.querySelector('[aria-current]')
-        if (item) rail.scrollTop = Math.max(0, item.offsetTop - rail.clientHeight / 3)
       }, [active, mode, wide, zoom, openOutline])
       // Keep the same paragraph visible as batches arrive or the line lengths change.
       const lastPair = useRef()
@@ -1047,17 +1054,21 @@ window.__ModuleLoader__.load({
         ...pages.map(p => h('article', { className: 'pa-reading', 'data-page': p.number, key: p.number, 'aria-label': '正文第 ' + p.number + ' 页' },
           !p.rows.length && muted('本页没有可读文字，请查看原版。'),
           ...p.rows.map((r, i) => paragraph(p, r, i)))))
-      const toc = openOutline && h('aside', { ref: outlineRef, className: 'pa-outline', 'aria-label': '文章大纲' },
-        h('div', { className: 'pa-bar' }, h('strong', null, '文章大纲'),
-          icon('close', '关闭大纲', toggle('outline'))),
-        h('section', { className: 'pa-bookmarks' },
+      function bookmarkTitle(m) {
+        const item = byId.get(m.number + '-' + m.i)
+        return (item && (cards.copyOf(item, model).row.text || model.targets[item.id]?.label) || '原版').slice(0, 42) + ' · p.' + m.number
+      }
+      const toc = openOutline && h(Navigator, {
+        rail: outlineRef, category, model, choose: setCategory, close: toggle('outline'),
+        counts: { marks: nav.marks.length, outline: outline.length || pages.length },
+        marks: h('section', { className: 'pa-bookmarks' },
           h('div', { className: 'pa-bar' }, muted('书签 · ' + nav.marks.length),
             tag(nav.marks.some(m => history.same(m, cursor.current)) ? '移除当前书签' : '收藏当前位置', () => nav.toggle(snapshot()))),
           ...nav.marks.map(m => h('div', { key: m.number + '-' + m.i, className: 'pa-actions' },
-            btn((pages.find(p => p.number === m.number)?.rows[m.i]?.text || '原版').slice(0, 42) + ' · p.' + m.number,
+            btn(bookmarkTitle(m),
               () => { move(m); show('') }, { className: 'pa-toc-item' }),
             icon('close', '移除第 ' + m.number + ' 页书签', () => nav.toggle(m))))),
-        outline.length ? outline.map(item => {
+        outline: outline.length ? outline.map(item => {
           const { row, id, number, pair } = item
           return btn(h(Fragment, null,
             h('span', null, titleOf(item), language === 'both' && pair && pair.en !== pair.zh &&
@@ -1068,7 +1079,8 @@ window.__ModuleLoader__.load({
             'aria-current': chapter === id ? 'location' : undefined })
         }) : h(Fragment, null, muted('未识别到章节，可按页跳转。'),
           ...pages.map(p => btn('第 ' + p.number + ' 页', () => { locate(p.number); show('') },
-            { key: p.number, className: 'pa-toc-item' }))))
+            { key: p.number, className: 'pa-toc-item' }))),
+      })
       const status = progress?.status === 'running' ?
         h(Fragment, null, h('span', { className: 'pa-dot is-on' }), progress.partial ? '已保存对齐的译文，正在补译缺失段落…' : progress.total > 1 ?
           '连续翻译中 · 已完成 ' + progress.done + ' / ' + progress.total + ' 批' : '正在翻译全文…',
@@ -1092,7 +1104,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pa-toolbar' }, navigation,
           h('div', { className: 'pa-controls' },
             actions(btn(h(Fragment, null, glyph('list'), h('span', { className: 'pa-extra' }, '大纲')),
-              toggle('outline'), { className: 'pa-quiet', 'aria-label': '文章大纲', title: '文章大纲', 'aria-expanded': openOutline, 'aria-pressed': openOutline }),
+              () => directory('outline'), { className: 'pa-quiet', 'aria-label': '文章大纲', title: '文章大纲', 'aria-expanded': openOutline, 'aria-pressed': openOutline && category === 'outline' }),
+            icon('gallery', '图表导航', () => directory('visual'), { 'aria-pressed': openOutline && category === 'visual' }),
             choices('伴读语言', { both: '双语', zh: '中文', en: '英文' }, showText ? language : null, setLanguage)),
             actions(showPDF && actions(icon('minus', '缩小原版', () => zoomTo(zoom - 15)),
               btn(zoom + '%', () => zoomTo(100), { className: 'pa-quiet', title: '适应页宽' }),
