@@ -149,3 +149,90 @@ test('fallback and truncated papers are labelled even without notes or quizzes',
     assert.doesNotMatch(text, /href="#notes"|href="#review"|undefined/)
   }
 })
+
+const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+test('reading mode aligns original first, wraps plain-text passages, and flags missing translations', () => {
+  const doc = example()
+  doc.paper.pages[1].text = 'Methods\nThis is the start of a\nwrapped line.\n\nSecond paragraph.'
+  doc.translations = { 1: [
+    { source: 'en', en: 'We compare two models.', zh: '我们比较两种模型。' },
+    { source: 'zh', zh: '每个模型训练三次。', en: 'Each model is trained three times.' },
+    { source: 'en', zh: 'ΔW = BA', en: 'ΔW = BA' },
+  ] }
+  const text = renderHtml(doc)
+  assert.match(text, /data-lang="both" aria-pressed="true">双语/)
+  assert.match(text, /data-lang="zh".*中文/)
+  assert.match(text, /data-lang="en".*英文/)
+  assert.match(text, /lang="en">We compare two models\.<\/p><p lang="zh">我们比较两种模型。/)
+  assert.match(text, /lang="zh">每个模型训练三次。<\/p><p lang="en">Each model/)
+  assert.equal(text.match(/ΔW = BA/g).length, 1)
+  assert.match(text, /此页未附译文，保留原文/)
+  assert.match(text, /<p lang="en">This is the start of a wrapped line\.<\/p>\s*<p lang="en">Second paragraph\./)
+  assert.doesNotMatch(renderMarkdown(doc), /This is the start|We compare two models|我们比较两种模型/)
+})
+
+test('only local PNG previews of known pages are embedded, including graphics-only pages', () => {
+  const doc = example()
+  Object.assign(doc.paper, { pageCount: 3, pdf: true })
+  const text = renderHtml(doc, { pageImages: { 1: png, 2: png, 4: png } })
+  assert.match(text, /img-src data:/)
+  assert.match(text, /id="page-2"/)
+  assert.doesNotMatch(text, /id="page-4"/)
+  assert.equal(text.match(/src="data:image\/png;base64,/g).length, 2)
+  assert.match(text, /<dialog id="zoom"/)
+  assert.match(text, /id="zoom-in" aria-label="放大原图"/)
+  assert.doesNotMatch(renderHtml(doc), /<img\b|<dialog\b/)
+  for (const bad of ['https://example.org/cover.png', 'data:image/svg+xml;base64,AAAA',
+    'data:image/png;base64,AAAA', png + '" onerror="run()']) {
+    assert.doesNotMatch(renderHtml(doc, { pageImages: { 1: bad } }), /<img\b|<dialog\b|onerror=/)
+  }
+})
+
+test('untrusted or incomplete translation data cannot inject markup or hide the source', () => {
+  const doc = example()
+  doc.translations = {
+    1: [{ source: 'en', en: 'Title', zh: '</p><script>run()</script><img src=x>' }],
+    3: [{ source: 'en', en: 'hide me', zh: '' }],
+  }
+  const text = renderHtml(doc)
+  assert.match(text, /&lt;script&gt;run\(\)&lt;\/script&gt;/)
+  assert.equal(text.match(/<script>/g).length, 1)
+  assert.doesNotMatch(text, /<img|hide me/)
+  assert.match(text, /对照原文与其他段落/)
+})
+
+test('offline reading buttons select a language and clamp the type size without external assets', () => {
+  const doc = example()
+  doc.translations = { 1: [{ source: 'zh', zh: '原文', en: 'Source' }] }
+  const text = renderHtml(doc)
+  const element = (dataset = {}) => ({
+    dataset, setAttribute(key, value) { this[key] = value },
+    addEventListener(type, fn) { this[type] = fn },
+    getBoundingClientRect() { return { bottom: 0 } }, querySelectorAll() { return [] },
+  })
+  const languages = ['both', 'zh', 'en'].map(lang => element({ lang }))
+  const sizes = ['-2', '2'].map(size => element({ size }))
+  const ids = { tools: element(), search: element(), source: element(), 'font-size': element() }
+  ids.tools.querySelectorAll = selector => selector.includes('lang') ? languages : sizes
+  const style = { setProperty(k, v) { this[k] = v } }
+  const document = {
+    getElementById: id => ids[id], querySelectorAll: () => [], querySelector: () => null,
+    addEventListener() {}, documentElement: { style },
+  }
+  new Script(text.match(/<script>(.*?)<\/script>/s)[1]).runInNewContext({
+    document, window: { addEventListener() {} }, location: { hash: '' },
+  })
+  assert.equal(ids.tools.hidden, false)
+  for (const btn of languages) {
+    btn.click()
+    assert.equal(ids.source.dataset.language, btn.dataset.lang)
+    assert.equal(languages.filter(b => b['aria-pressed'] === 'true').length, 1)
+  }
+  for (let i = 0; i < 10; i++) sizes[1].click()
+  assert.equal(style['--size'], '28px')
+  assert.equal(sizes[1].disabled, true)
+  for (let i = 0; i < 10; i++) sizes[0].click()
+  assert.equal(style['--size'], '14px')
+  assert.equal(sizes[0].disabled, true)
+})

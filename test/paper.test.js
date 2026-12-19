@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { findArxiv, parsePaper } from '../lib/paper.js'
+import { renderPdfPage } from '../lib/pdf.js'
 
 const hasPoppler = spawnSync('pdftotext', ['-v'], { timeout: 3000 }).status === 0
 const requiresPoppler = { skip: hasPoppler ? false : '需要安装 Poppler（pdftotext）' }
+const hasRaster = spawnSync('pdftoppm', ['-v'], { timeout: 3000 }).status === 0
+const hasTsv = /-tsv\b/.test(spawnSync('pdftotext', ['-h'], { encoding: 'utf8', timeout: 3000 }).stderr)
+const requiresLayout = { skip: hasRaster && hasTsv ? false : '需要 pdftoppm 和支持 -tsv 的 pdftotext' }
 
 // A small ASCII PDF generated entirely in memory, including a valid cross-reference table.
 function pdfFixture(lines) {
@@ -14,8 +18,8 @@ function pdfFixture(lines) {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]
   for (const line of lines) {
-    const content = line ? 'BT /F1 12 Tf 30 80 Td (' + line + ') Tj ET\n' : '\n'
-    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 120] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (objects.length + 2) + ' 0 R >>')
+    const content = line.content ?? (line ? 'BT /F1 12 Tf 30 80 Td (' + line + ') Tj ET\n' : '\n')
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 120] ' + (line.attrs || '') + ' /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (objects.length + 2) + ' 0 R >>')
     objects.push('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream')
   }
   let pdf = '%PDF-1.4\n'
@@ -47,6 +51,8 @@ test('text preserves source page numbers, sanitizes labels and uses stable docum
   const paper = await parsePaper({ kind: 'text', data, name: 'folder\\topic.md' })
   assert.equal(paper.source, 'topic.md')
   assert.equal(paper.title, '中文标题')
+  assert.equal(paper.pdf, undefined)
+  assert.equal(paper.pageCount, undefined)
   assert.deepEqual(paper.pages, [{ number: 1, text: '# 中文标题\n第一行。' }, { number: 3, text: '第二段。' }])
   assert.equal(paper.truncated, false)
   assert.equal(paper.id, (await parsePaper({ kind: 'text', data })).id)
@@ -83,12 +89,69 @@ test('rejects malformed, empty and oversized inputs without fetching or opening 
 })
 
 test('extracts real PDF pages through Poppler from stdin, with no path arguments', requiresPoppler, async () => {
-  const data = pdfFixture(['Attention test', '', 'Third page here']).toString('base64')
-  const result = await parsePaper({ kind: 'pdf', name: '/unused/--help.pdf', data })
+  const bytes = pdfFixture(['Attention test', '', 'Third page here', ''])
+  const data = bytes.toString('base64')
+  let saved
+  const result = await parsePaper({ kind: 'pdf', name: '/unused/--help.pdf', data }, {
+    onPdf: async pdf => { saved = pdf },
+  })
+  assert.deepEqual(saved, bytes)
+  assert.equal(result.pageCount, 4)
+  assert.equal(result.pdf, true)
+  assert.equal(JSON.stringify(result).includes(data), false)
   assert.equal(result.source, '--help.pdf')
   assert.equal(result.title, 'Attention test')
   assert.deepEqual(result.pages, [{ number: 1, text: 'Attention test' }, { number: 3, text: 'Third page here' }])
   assert.equal(result.truncated, false)
+})
+
+test('preserves original page count after text truncation and caps the PDF at 500 pages', requiresPoppler, async () => {
+  const line = '(' + 'Text'.repeat(16) + ') Tj 0 -16 Td '
+  const many = Array(501).fill({ content: 'BT /F1 12 Tf 30 95 Td ' + line.repeat(5) + 'ET\n' })
+  const paper = await parsePaper({ kind: 'pdf', data: pdfFixture(many).toString('base64') })
+  assert.equal(paper.pageCount, 500)
+  assert.equal(paper.truncated, true)
+  assert.ok(paper.pages.length < paper.pageCount)
+})
+
+test('opens image-only PDF with an attached original and renders graphics on a page without text', {
+  skip: !hasPoppler || !hasRaster,
+}, async () => {
+  const bytes = pdfFixture(['', { content: '0 0 1 rg 40 30 200 70 re f\n' }])
+  const doc = await parsePaper({ kind: 'pdf', name: 'scan.pdf', data: bytes.toString('base64') }, {
+    onPdf: pdf => assert.deepEqual(pdf, bytes),
+  })
+  assert.equal(doc.title, 'scan.pdf')
+  assert.equal(doc.pageCount, 2)
+  assert.deepEqual(doc.pages, [{ number: 1, text: '' }])
+  const picture = await renderPdfPage(bytes, 2)
+  assert.match(picture.image, /^data:image\/png;base64,iVBOR/)
+  assert.deepEqual(picture.blocks, [])
+  assert.notEqual((await renderPdfPage(bytes, 1)).image, picture.image)
+  await assert.rejects(renderPdfPage(bytes, 3), /PDF/)
+})
+
+test('uses the rotated crop box, merges wrapped words and preserves punctuation in selectable blocks', requiresLayout, async () => {
+  const content = 'BT /F1 12 Tf 60 75 Td (The inter-) Tj 0 -16 Td (active figure <1> & 2) Tj ET\n'
+  const attrs = '/CropBox [30 10 330 110]'
+  const pdf = pdfFixture(['Other page', { content, attrs }, { content, attrs: attrs + ' /Rotate 90' }])
+  const original = await renderPdfPage(pdf, 2)
+  const rotated = await renderPdfPage(pdf, 3)
+  assert.equal(original.width, 1900)
+  assert.equal(original.height, rotated.width)
+  assert.equal(original.width, rotated.height)
+  for (const { blocks } of [original, rotated]) {
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].text, 'The interactive figure <1> & 2')
+    const { x, y, w, h } = blocks[0]
+    assert.ok(x >= 0 && x + w <= 1 && y >= 0 && y + h <= 1)
+  }
+  const normal = original.blocks[0]
+  const cw = rotated.blocks[0]
+  assert.ok(Math.abs(normal.x - 0.1) < 0.002)
+  assert.ok(Math.abs(cw.y - normal.x) < 0.002)
+  assert.ok(Math.abs(cw.x - (1 - normal.y - normal.h)) < 0.002)
+  assert.ok(Math.abs(cw.w - normal.h) < 0.002)
 })
 
 test('provides useful errors for image-only and invalid PDFs', requiresPoppler, async () => {
@@ -100,7 +163,9 @@ test('arXiv fetch uses only a canonical HTTPS endpoint and a bounded timeout', r
   const bytes = pdfFixture(['Paper from archive'])
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(bytes))
   for (const data of ['2402.12345v2', 'arXiv:2402.12345v2', 'http://arxiv.org/pdf/2402.12345v2.pdf?download=1']) {
-    const result = await parsePaper({ kind: 'arxiv', data })
+    const result = await parsePaper({ kind: 'arxiv', data }, { onPdf: pdf => assert.deepEqual(pdf, bytes) })
+    assert.equal(result.pdf, true)
+    assert.equal(result.pageCount, 1)
     assert.equal(result.source, 'https://arxiv.org/abs/2402.12345v2')
     assert.equal(result.title, 'Paper from archive')
     const [url, options] = fetch.mock.calls.at(-1).arguments

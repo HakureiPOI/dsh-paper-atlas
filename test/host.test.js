@@ -388,3 +388,179 @@ test('guide generation and retrying a local note use the active session and surv
   assert.equal(doc.notes[0].fallback, false)
   assert.match((await api('export', { paper, format: 'html' })).content, /实验差异是多少？/)
 })
+
+const bilingualArticle = { kind: 'text', data: 'The sample was small.\n\n结果仍不确定。\fA second page.' }
+const pairs = [
+  { source: 'en', en: 'The sample was small.', zh: '样本量很小。' },
+  { source: 'zh', zh: '结果仍不确定。', en: 'The outcome remains uncertain.' },
+]
+
+// Hold each response independently, including after cancellation, to simulate a
+// slow provider returning out of order without real network or model access.
+function translationCalls(ctx) {
+  const calls = []
+  ctx.llm.prepareCall.mock.mockImplementation(async (config, signal) => ({
+    config,
+    async *stream(options) {
+      const { promise, resolve } = Promise.withResolvers()
+      const input = JSON.parse(options.messages[0].content[0].text)
+      calls.push({ input, signal, respond: resolve })
+      const translations = (await promise).map((text, id) => ({ id, text }))
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ translations }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  return calls
+}
+
+test('page and translate check ownership, active paper, page number and AI setting before dispatch', async t => {
+  const { ctx, api } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const page = { paper, page: 1 }
+  const first = await api('page', page)
+  assert.deepEqual(first.rows, pairs.map(row => ({ source: row.source, text: row[row.source] })))
+  assert.equal(first.translated, undefined)
+  assert.match((await api('translate', page, 400)).error, /开启会话模型/)
+  await api('settings', { ai: true })
+  for (const action of ['page', 'translate']) {
+    await api(action, page, 403, { principal: { kind: 'guest' } })
+    for (const invalid of [0, -1, 1.5, 3, '1', null]) {
+      assert.match((await api(action, { paper, page: invalid }, 400)).error, /页码/)
+    }
+  }
+  await api('open', article)
+  for (const action of ['page', 'translate']) assert.match((await api(action, page, 400)).error, /论文已切换/)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+})
+
+test('coalesces same-page translations and preserves aligned HTML and cached pairs after reopening offline', async t => {
+  const { ctx, api, reopen, home } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const page = { paper, page: 1 }
+  await api('settings', { ai: true })
+  const calls = translationCalls(ctx)
+  const first = api('translate', page)
+  const duplicate = api('translate', page)
+  await setImmediate()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].input.segments, [
+    { id: 0, text: pairs[0].en, target: 'zh' }, { id: 1, text: pairs[1].zh, target: 'en' },
+  ])
+  calls[0].respond([pairs[0].zh, pairs[1].en])
+  for (const result of await Promise.all([first, duplicate])) assert.deepEqual(result.translated, pairs)
+  assert.deepEqual((await api('translate', page)).translated, pairs)
+  assert.equal((await api('page', { paper, page: 2 })).translated, undefined)
+  await api('settings', { ai: false })
+  reopen()
+  assert.deepEqual((await api('page', page)).translated, pairs)
+  assert.deepEqual((await api('translate', page)).translated, pairs)
+  await api('translate', { paper, page: 2 }, 400)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 1)
+  const { content } = await api('export', { paper, format: 'html' })
+  assert.match(content, /样本量很小。/)
+  assert.match(content, /The outcome remains uncertain\./)
+  assert.match(content, /data-lang="both"/)
+  const root = join(home, 'paper-atlas')
+  assert.equal(readFileSync(join(root, readdirSync(root)[0], paper, 'notes.html'), 'utf8'), content)
+  await api('open', { ...bilingualArticle, session: 'beta' })
+  assert.equal((await api('page', { ...page, session: 'beta' })).translated, undefined)
+})
+
+test('changing pages cancels the pending translation and a late reply cannot replace the new page', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  await api('settings', { ai: true })
+  const calls = translationCalls(ctx)
+  const first = api('translate', { paper, page: 1 }, 400)
+  await setImmediate()
+  const next = api('translate', { paper, page: 2 })
+  await setImmediate()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(calls[1].signal.aborted, false)
+  calls[1].respond(['第二页。'])
+  const result = await next
+  assert.deepEqual(result.translated, [{ source: 'en', zh: '第二页。', en: 'A second page.' }])
+  calls[0].respond([pairs[0].zh, pairs[1].en])
+  await first
+  await setImmediate()
+  reopen()
+  assert.equal((await api('page', { paper, page: 1 })).translated, undefined)
+  assert.deepEqual((await api('page', { paper, page: 2 })).translated, result.translated)
+})
+
+test('disabling AI or switching papers discards in-flight translations even when a reply arrives later', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const calls = translationCalls(ctx)
+  for (const changePaper of [false, true]) {
+    await api('settings', { ai: true })
+    const pending = api('translate', { paper, page: 1 }, 400)
+    await setImmediate()
+    const call = calls.at(-1)
+    assert.equal(call.signal.aborted, false)
+    if (changePaper) await api('open', article)
+    else await api('settings', { ai: false })
+    assert.equal(call.signal.aborted, true)
+    call.respond([pairs[0].zh, pairs[1].en])
+    await pending
+    await setImmediate()
+    reopen()
+    const active = (await api('state')).doc.paper.id
+    assert.equal(active !== paper, changePaper)
+    assert.equal((await api('page', { paper: active, page: 1 })).translated, undefined)
+  }
+  await api('open', bilingualArticle)
+  assert.equal((await api('page', { paper, page: 1 })).translated, undefined)
+})
+
+const lesson = readFileSync(new URL('../scripts/fixture/lora.pdf', import.meta.url))
+const withPdf = {
+  skip: ['pdftotext', 'pdftoppm'].every(bin => childProcess.spawnSync(bin, ['-v']).status === 0) ? false : '需要 Poppler',
+}
+
+test('a PDF persists across restarts and its image only ships in opted-in downloads', withPdf, async t => {
+  const { home, api, reopen } = mount(t)
+  const data = lesson.toString('base64')
+  const input = { kind: 'pdf', name: 'lesson.pdf', data, ai: false }
+  const { paper } = (await api('open', input)).doc
+  assert.equal(paper.pdf, true)
+  assert.equal(paper.pageCount, 1)
+  assert.match(paper.title, /trained|trainable parameters/)
+  const root = join(home, 'paper-atlas')
+  const dir = join(root, readdirSync(root)[0], paper.id)
+  const source = join(dir, 'source.pdf')
+  const state = join(dir, 'state.json')
+  assert.deepEqual(readFileSync(source), lesson)
+  const raw = readFileSync(state, 'utf8')
+  assert.equal(raw.includes(data), false)
+  const page = { paper: paper.id, page: 1 }
+  await api('save', { ...page, title: '记下这张图', body: '矩阵尺寸' })
+  reopen()
+  const rendered = await api('page', page)
+  assert.match(rendered.image, /^data:image\/png;base64,/)
+  assert.equal(rendered.rows.length, 9)
+  assert.equal(rendered.language, 'en')
+  assert.equal(rendered.height, 1900)
+  await api('settings', { record: false })
+  const download = { ...page, format: 'html' }
+  assert.doesNotMatch((await api('export', download)).content, /data:image\/png;base64,/)
+  assert.ok((await api('export', { ...download, includeImages: true })).content.includes(rendered.image))
+  assert.doesNotMatch(readFileSync(state, 'utf8'), /data:image\/png;base64,/)
+  await api('page', { ...page, page: 2 }, 400)
+  await api('pdf', { ...page, paper: 'another' }, 400)
+  renameSync(source, join(dir, 'old.pdf'))
+  reopen()
+  const missing = await api('page', page)
+  assert.match(missing.issue, /重新导入/)
+  assert.match(missing.rows[0].text, /LoRA/)
+  const original = JSON.parse(readFileSync(state, 'utf8'))
+  delete original.paper.pdf
+  delete original.paper.pageCount
+  writeFileSync(state, JSON.stringify(original))
+  reopen()
+  const recovered = (await api('open', input)).doc
+  assert.equal(recovered.paper.pdf, true)
+  assert.equal(recovered.notes[0].body, '矩阵尺寸')
+  assert.deepEqual(readFileSync(source), lesson)
+})

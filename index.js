@@ -65,10 +65,19 @@ export function apply(ctx) {
       }
       const book = get(id)
       if (input.action === 'open') await book.open(input)
-      else if (input.action === 'export') {
+      else if (input.action === 'page') return send(200, await book.reading.page(input))
+      else if (input.action === 'translate') return send(200, { translated: await book.reading.translate(input) })
+      else if (input.action === 'pdf') {
+        const bytes = await book.reading.pdf(input)
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="paper.pdf"', 'Cache-Control': 'no-store' })
+        return res.end(bytes)
+      } else if (input.action === 'export') {
         if (!book.doc || input.paper !== book.doc.paper.id) throw new Error('请重新选择论文。')
         const render = input.format === 'html' ? renderHtml : renderMarkdown
-        return send(200, { content: render(book.doc, { includeTranscript: input.includeTranscript === true }) })
+        return send(200, { content: render(book.doc, {
+          includeTranscript: input.includeTranscript === true,
+          pageImages: input.includeImages === true && input.format === 'html' ? book.reading.exportImages() : undefined,
+        }) })
       } else if (input.action !== 'state') book.update(input)
       send(200, book.view(input.since, input.summary))
     } catch (error) {

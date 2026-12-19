@@ -1,6 +1,6 @@
-# LoRA 如何减少微调参数？一则教学算例
+# How does LoRA reduce the number of trainable parameters? A worked example
 
-粘贴文本
+lora.pdf
 
 ## 论文导读
 
@@ -14,13 +14,13 @@
 2. 训练 B 和 A，共有 2 × 4096 × r 个参数。
 3. 相乘得到 ΔW，再与 W0 相加。
 
-> 忽略缩放系数和偏置，记 ΔW = BA。
+> Ignoring the scaling factor and bias, we write ΔW = BA.
 
 ### 参数省了，显存也同比例下降吗？ · 第 1 页
 
 秩为 8 时，可训练参数量占原矩阵的 1/256。总显存不能按这个比例缩减，因为冻结的权重依然占用显存，激活值还取决于批大小和序列长度。
 
-> 可训练参数的比例不能直接代表训练显存的比例。
+> GPU memory use during training does not scale directly with the fraction of trainable parameters.
 
 ## 自测问题
 
