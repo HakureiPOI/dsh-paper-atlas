@@ -1512,3 +1512,28 @@ test('stopping all models aborts an in-flight quote and a fresh quote can start 
   assert.equal(pending.aborted, false)
   assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
 })
+
+for (const action of ['save', 'remove']) {
+  test('a failed ' + action + ' still cancels pending model work for the note', async t => {
+    const { ctx, api, turn } = mount(t)
+    const paper = (await api('open', article)).doc.paper.id
+    const pending = Promise.withResolvers()
+    const stream = t.mock.fn()
+    ctx.llm.prepareCall.mock.mockImplementation(async () => pending.promise)
+    await api.confirmed('enable-notes', { paper, limit: 1 })
+    turn(1, '未发送的提问', '未发送的回答')
+    await setImmediate()
+    const { notes } = (await api('state')).doc
+    await failWrite(t, 'state.json', () =>
+      api(action, { paper, id: notes[0].id, title: '改写', body: '未保存' }, 400))
+    pending.resolve({ stream })
+    await setImmediate()
+    const state = await api('state')
+    assert.equal(ctx.llm.prepareCall.mock.calls[0].arguments[1].aborted, true)
+    assert.equal(stream.mock.callCount(), 0)
+    assert.deepEqual(state.doc.notes, notes)
+    assert.equal(state.allowance, 1)
+    assert.equal(state.usage.notes, undefined)
+    assert.equal(state.busy, 0)
+  })
+}
