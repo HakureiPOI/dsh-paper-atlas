@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Paper Atlas",
+    "zh": "Paper Atlas 论文伴读"
+  },
+  "description": {
+    "en": "Stable releases for DeepSeek Harness Web.",
+    "zh": "适用于 DeepSeek Harness Web 的稳定版本。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-paper-atlas",
+      "title": {
+        "en": "Paper Atlas",
+        "zh": "Paper Atlas 论文伴读"
+      },
+      "description": {
+        "en": "Read PDFs alongside bilingual text, jump to figures and citations, and export discussion notes to Markdown or HTML.",
+        "zh": "对照 PDF 原文和双语译文，跳转图表与引文，将讨论笔记导出为 Markdown 或 HTML。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTUiIGZpbGw9IiMxMTNlM2MiLz48cGF0aCBmaWxsPSIjZWNmZmY4IiBkPSJNMTAgMTVxMTMtMyAyMCA0djMycS03LTctMjAtNFoiLz48cGF0aCBmaWxsPSIjNzZlMmMzIiBkPSJNNTQgMTVxLTEzLTMtMjAgNHYzMnE3LTcgMjAtNFoiLz48cGF0aCBmaWxsPSIjMTEzZTNjIiBkPSJNNDEgMTNoN3YxOGwtMy41LTMtMy41IDNaIi8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMTk2NTVhIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBkPSJNMTYgMjVxNSAwIDggMm0tOCA1cTUgMCA4IDIiLz48L3N2Zz4=",
+      "author": "HakureiPOI",
+      "homepage": "https://github.com/HakureiPOI/dsh-paper-atlas#readme",
+      "repository": {
+        "url": "https://github.com/HakureiPOI/dsh-paper-atlas"
+      },
+      "metadata": {
+        "keywords": [
+          "论文",
+          "伴读",
+          "翻译",
+          "笔记",
+          "PDF",
+          "bilingual",
+          "research",
+          "arXiv"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.6.0",
+          "publishTimestamp": 1797730774,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/HakureiPOI/dsh-paper-atlas",
+            "commit": "29ecbe0c59e3e724590ac36f5107bba5712390c5"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+          }
+        },
+        {
+          "version": "0.5.0",
+          "publishTimestamp": 1797729709,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/HakureiPOI/dsh-paper-atlas",
+            "commit": "cecd9568452665b4078e06e601d7f8bb983ce8f8"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+          }
+        },
+        {
+          "version": "0.4.0",
+          "publishTimestamp": 1797700442,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/HakureiPOI/dsh-paper-atlas",
+            "commit": "f85db985f509069ce62d0307e88a1fdb3ac91782"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+          }
+        }
+      ]
+    }
+  ]
+}

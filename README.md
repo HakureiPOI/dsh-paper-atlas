@@ -4,6 +4,20 @@
 
 已验证 DSH `0.3.0-rc.4` 的 Web profile，使用 Node.js `^24.22.3 || >=26.13.1`。本版支持当前工作区所有者，暂未适配 Desktop 和终端。插件没有额外的 npm 运行时依赖。
 
+## 在 DSH 里安装和更新
+
+1. 打开「插件 → 实验性插件」，开启「自定义插件索引」。
+2. 进入「发现 → 添加索引源」，把下方地址粘贴到「源地址」并点击「添加」。已有其他索引时，从左上角的索引菜单进入「管理索引源」。
+3. 关闭对话框，在「Paper Atlas 论文伴读」卡片点「安装」或「更新」，核对版本和仓库后确认。以后只需在「发现」刷新并点「更新」。
+
+```text
+https://raw.githubusercontent.com/HakureiPOI/dsh-paper-atlas/main/index.json
+```
+
+如果无法访问 Raw，支持 Git 索引的 DSH 也可以填 `https://github.com/HakureiPOI/dsh-paper-atlas`，把「索引文件路径」和「Git 引用」留空。两种地址选一个即可。索引随 `main` 更新，每个插件版本固定到自己的完整提交。
+
+**已安装的用户**　通过本索引或同一仓库的完整 40 位提交安装后，DSH 会在有更高兼容版本时显示「更新」。已是最新版时显示「已安装」。以前直接填过仓库地址、分支或标签的用户，请先按下方的[一次性切换步骤](#switch-to-index)固定版本。添加索引本身不会改动已装插件。
+
 ## 先看效果
 
 **0.6.0** 可以拖动分隔线调整对照比例，用「Aa」调整正文排版，或进入「沉浸」收起工具栏。试试在 DSH Web 导入[四页降雨观测样稿](scripts/fixture/references.pdf)，从大纲点「全部折叠」，再点放大镜搜索 `wettest month`。按 Enter 会展开命中段落所在的小节，其他章节保持折叠。
@@ -36,7 +50,7 @@ npm run demo
 
 需要 DSH CLI 和 pnpm。阅读 PDF 和 arXiv 论文还需要在运行 DSH 的主机上安装 Poppler，Linux 常见安装包为 `poppler-utils`，macOS 可用 `brew install poppler`。可用 `pdftotext -v` 和 `pdftoppm -v` 检查。下面几种安装方式任选其一，无需构建或运行安装脚本。
 
-**从 0.5 升级**　更新后重启 DSH Web 并刷新页面。打开原会话即可继续阅读。已有笔记、译文和书签继续使用，新增的分栏、排版和折叠偏好保存在当前浏览器。
+**从 0.5 升级**　更新完成后打开原会话即可继续阅读。如果 DSH 提示需要重启，请重启 Web 服务并刷新页面。已有笔记、译文和书签继续使用，新增的分栏、排版和折叠偏好保存在当前浏览器。
 
 **从 0.4 升级**　打开原会话时，插件会在本地为已有 PDF 补充引用目标，保留笔记和译文，无需重新导入。新书签与阅读位置保存在当前浏览器。
 
@@ -46,17 +60,17 @@ npm run demo
 
 **从旧版切换**　如果安装过 PaperLens，先运行 `dsh plugin --profile web remove dsh-paperlens`，避免新旧插件同时记录问答。卸载会保留已保存的笔记，Paper Atlas 会继续读取原有会话。
 
-**从 GitHub 安装**　下列命令安装 [Paper Atlas](https://github.com/HakureiPOI/dsh-paper-atlas) 默认分支上的插件。
+<a id="switch-to-index"></a>
 
-```sh
-dsh plugin --profile web add 'github:HakureiPOI/dsh-paper-atlas'
+**一次性切换到可更新的 Git 版本**　如果原先用的是未固定的 Git 地址，打开「插件 → 添加插件」，粘贴带完整提交的地址。以 0.6.0 为例，复制下面整行即可。其他版本请将 `#` 后面的内容换成 [index.json](index.json) 对应版本的 `source.commit`。已通过「发现」安装或已固定完整提交的用户可跳过。
+
+```text
+github:HakureiPOI/dsh-paper-atlas#29ecbe0c59e3e724590ac36f5107bba5712390c5
 ```
 
-在 DSH Web 的「插件 → 添加插件 → 安装第三方插件」中，也可直接填写 `github:HakureiPOI/dsh-paper-atlas`，不带命令和引号。
+如果界面提示已安装，可在运行 DSH 的主机上执行 `dsh plugin --profile web add 'github:HakureiPOI/dsh-paper-atlas#29ecbe0c59e3e724590ac36f5107bba5712390c5'`，然后重启 DSH Web 并刷新页面。
 
-要固定版本，使用 `github:HakureiPOI/dsh-paper-atlas#COMMIT`，并用完整的 40 位提交 SHA 替换 `COMMIT`。DSH 0.3.0-rc.4 的插件管理器只对固定到完整提交的 Git 来源识别 Git 更新资格。
-
-**链接本地源码**　在 `dsh-paper-atlas` 仓库根目录运行下列命令。链接安装后请保留源码目录。
+**链接本地源码**　在 `dsh-paper-atlas` 仓库根目录运行下列命令。链接安装后请保留源码目录。链接和本地压缩包均不参与 Git 索引更新。
 
 ```sh
 dsh plugin --profile web add .
@@ -131,3 +145,9 @@ npm pack --ignore-scripts
 `npm run dev` 在临时环境加载源码，不启用演示模型。可用 `-- --no-open --port 39817` 指定本地端口。测试使用 Node 内置测试框架，没有 Poppler 时会跳过需要真实 PDF 转换的用例。可选浏览器回归测试需要可解析的 Playwright、Chromium 和支持 TSV 的 Poppler，运行 `npm run test:web`。使用本机 Chrome 时，可用 `CHROME_BIN` 指定其路径。测试只在临时会话里运行预设模型。
 
 宿主入口在 `index.js`，侧栏在 `client.js`。论文导入、原版渲染与结构识别见 `lib/paper.js`、`lib/pdf.js`、`lib/layout.js`、`lib/technical.js`、`lib/inline.js`、`lib/math.js` 和 `lib/article.js`。阅读和翻译任务见 `lib/reading.js` 和 `lib/translation.js`。导读、事件筛选、持久化和双格式导出分别在 `lib/analysis.js`、`lib/turns.js`、`lib/notebook.js` 和 `lib/export.js`。
+
+## 维护插件索引
+
+在具有完整历史的 `main` 上，先提交并验证带有更高稳定版本号的插件代码。保持该提交为 HEAD，运行 `npm run market:add`，再运行 `npm run market:check`。检查 `git diff -- index.json` 后单独提交索引，与发布提交一起推送。脚本仅操作本地文件，不会推送。
+
+索引采用 [DSH 格式 1](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md#index-format)。脚本读取各版本原始提交的时间、包名、版本、组合包声明和 DSH 兼容范围。已经发布的版本保持原提交。仅更新说明或索引时无需重新发布插件。

@@ -24,6 +24,8 @@
     }
   },
   "scripts": {
+    "market:check": "node scripts/market.js --check",
+    "market:add": "node scripts/market.js --add",
     "test": "node --test --test-isolation=none test/*.test.js",
     "test:web": "node scripts/smoke.cjs",
     "check": "node --check client.js && node --check client.history.js && node --check client.preview.js && node --check client.index.js && node --check client.pin.js && node --check client.search.js && node --check index.js && node --check scripts/dev.js && node --check scripts/smoke.cjs && node --check scripts/reader-smoke.cjs && node --check scripts/reader-shortcuts.cjs && node --check scripts/split-view.cjs && node --check scripts/typography-smoke.cjs && npm test",
