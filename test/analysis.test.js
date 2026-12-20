@@ -360,3 +360,29 @@ test('a cell beyond the discussion budget is sent with its table header and no u
   await analyzeTurn(ctx, 'live', paper, { page: 2, question, answer: '见表。' }, undefined, { layout })
   assert.deepEqual(input(ctx).pages, [{ number: 2, text: 'Station\tMaximum\n[…]\nNorth\t87 mm' }])
 })
+
+test('bibliographies do not displace appendix evidence, but can still be explicitly discussed', async () => {
+  const pages = [
+    { number: 2, text: '摘要\n测试数据分两组。\nReferences\n[1] Unrelated result.' },
+    { number: 3, text: '[2] A title which is not a finding.' },
+    { number: 4, text: '## Appendix A\nMore measurements.' },
+  ]
+  const ctx = host(guide)
+  const g = await analyzePaper(ctx, 'live', { pages })
+  assert.equal(g.coverage.partial, true)
+  assert.deepEqual(g.coverage.pages, [2, 4])
+  assert.doesNotMatch(JSON.stringify(input(ctx)), /Unrelated result|not a finding/)
+  assert.match(input(ctx).pages[1].text, /More measurements/)
+  assert.doesNotMatch(JSON.stringify(extractPaper({ pages })), /not a finding/)
+  await analyzeTurn(ctx, 'live', { pages }, { page: 3, question: 'Which paper?' })
+  assert.match(input(ctx).pages[0].text, /not a finding/)
+})
+
+test('analysis honors the selected output limit and ignores a completed reasoning prefix', async () => {
+  const ctx = host('<think>not an answer</think>\n' + JSON.stringify(guide))
+  const route = { provider: 'test', model: 'chosen', maxTokens: 1536 }
+  assert.deepEqual(await analyzePaper(ctx, 'live', paper, null, { route }), guide)
+  assert.equal(ctx.route.maxTokens, 1536)
+  const broken = host('<think>unterminated' + JSON.stringify(guide))
+  assert.equal((await analyzePaper(broken, 'live', paper)).fallback, true)
+})
