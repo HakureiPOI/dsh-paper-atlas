@@ -8,7 +8,7 @@
 
 在运行 DSH 的主机上准备 Node.js `^24.22.3 || >=26.13.1`、DSH CLI（验证版本 `0.3.0-rc.4`）和 pnpm。阅读 PDF 和 arXiv 还需要 Poppler。已有旧版请先看[备份与迁移](docs/install.md)。
 
-进入安装包所在目录，以运行 DSH 的同一用户执行以下命令。已有 Web 服务时，请重启服务并刷新页面。
+把安装包保存在固定目录，在该目录用运行 DSH 的同一用户执行以下命令。若已有 Web 服务，只执行第一行，再重启原服务并刷新页面。
 
 ```sh
 dsh plugin --profile web add ./dsh-paper-atlas-1.0.0-rc.1.tgz
@@ -41,4 +41,4 @@ dsh web
 | 解决导入、翻译或存储问题 | [故障排查](docs/troubleshooting.md) |
 | 运行验收脚本、查看版本变化 | [维护与验收](docs/maintenance.md) · [更新记录](CHANGELOG.md) |
 
-以上链接指向同版本源码仓库。安装包不含 docs 目录、截图、导出示例或样稿。
+文档和示例链接适用于同版本源码或内部试用资料。单独的插件安装包只包含运行文件、说明首页和第三方声明。

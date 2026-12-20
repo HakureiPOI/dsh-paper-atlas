@@ -2,3 +2,6 @@ node_modules/
 *.tgz
 .DS_Store
 .dev-home/
+
+# Local installation and internal review bundles
+/dist/
