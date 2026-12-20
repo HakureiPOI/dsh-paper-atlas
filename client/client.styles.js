@@ -54,11 +54,20 @@ window.__ModuleLoader__.load({
     /* The sidebar is the viewport. Only the page and the prose panes scroll. */
     .paper-atlas{--prose:Georgia,"Iowan Old Style","Songti SC","Noto Serif CJK SC",serif;--sheet:light-dark(#fbfbf7,#181e1c);container-type:inline-size;position:relative}
     .paper-atlas.pa-ready{padding:0;display:flex;flex-direction:column;overflow:hidden;min-height:0}
-    .paper-atlas.pa-wide{position:fixed;inset:0;z-index:10000;margin:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none}
+    /* Desktop already insets the docked sidebar. The popover and modal
+       dialogs use viewport coordinates and must clear the native drag row. */
+    .paper-atlas{--pa-chrome-top:var(--dsh-frame-chrome-top,var(--dsh-windows-titlebar-height,0px))}
+    .paper-atlas.pa-wide{position:fixed;inset:var(--pa-chrome-top) 0 0;z-index:10000;margin:0;border:0;width:100vw;height:calc(100dvh - var(--pa-chrome-top));max-width:none;max-height:none}
+    .paper-atlas :is(.pa-head,.pa-locator,dialog),.paper-atlas.pa-wide{-webkit-app-region:no-drag}
+    html[data-windows-titlebar]:not([data-fullscreen]) .paper-atlas dialog:modal{top:var(--pa-chrome-top);max-height:min(92dvh,calc(100dvh - var(--pa-chrome-top) - 16px))}
+    html[data-windows-titlebar] .paper-atlas dialog.pa-detail:modal{display:flex;flex-direction:column}
     .paper-atlas [hidden]{display:none!important}
     .paper-atlas .pa-head,.paper-atlas .pa-switch,.paper-atlas .pa-controls,.paper-atlas .pa-pager,.paper-atlas .pa-options,.paper-atlas .pa-find,.paper-atlas .pa-actions,.paper-atlas .pa-cluster{display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:0}
     .paper-atlas .pa-head,.paper-atlas .pa-switch,.paper-atlas .pa-controls,.paper-atlas .pa-pager,.paper-atlas .pa-options,.paper-atlas .pa-find{padding:6px 15px;justify-content:space-between}
     .paper-atlas .pa-head{padding-top:10px;padding-bottom:3px;gap:9px}
+    @media(any-pointer:coarse){
+      .paper-atlas :is(.pa-head,.pa-locator) button{min-height:36px}
+    }
     .paper-atlas .pa-head.is-quiet,.paper-atlas .pa-head.is-quiet~.pa-reader>:is(.pa-toolbar,.pa-pager){display:none}
     .paper-atlas .pa-head.is-quiet~.pa-options{display:none}
     .paper-atlas .pa-locator{display:flex;flex-shrink:0;align-items:center;gap:10px;padding:3px clamp(8px,2cqi,26px);background:var(--base);border-bottom:1px solid var(--edge);color:var(--sub);font-size:12px}
@@ -223,6 +232,12 @@ window.__ModuleLoader__.load({
       .paper-atlas .pa-extra{display:none}
       .paper-atlas .pa-actions{gap:0}
       .paper-atlas .pa-head .pa-doc-title{font-size:14px}
+      .paper-atlas .pa-locator{gap:4px}
+      .paper-atlas .pa-head .pa-actions,.paper-atlas .pa-record{flex-shrink:1}
+      .paper-atlas .pa-record{min-width:0;white-space:normal}
+      .paper-atlas .pa-record .pa-dot{flex-shrink:0}
+      .paper-atlas .pa-head :is(.pa-immerse[aria-pressed=true],.pa-exit) svg{display:none}
+      .paper-atlas .pa-head .pa-immerse[aria-pressed=true] .pa-extra{display:inline}
       .paper-atlas .pa-reading{padding:13px 17px 35px}
     }
     @container (max-width:330px){

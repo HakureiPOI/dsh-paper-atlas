@@ -59,6 +59,7 @@ module.exports = async function exercise({ page, panel, click, snapshot, request
     await panel.getByRole('heading', { name: 'Local rain' }).waitFor()
   }
   await openSample()
+  await require('./windows-caption.cjs')({ page, panel, action, snapshot })
   await action('折叠 1 Study').click()
   assert.equal(await panel.locator('.pa-reading').count(), 2)
   assert.equal(await panel.getByText('End of the study.').count(), 0)
