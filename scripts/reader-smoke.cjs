@@ -3,7 +3,51 @@ const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { setTimeout: sleep } = require('node:timers/promises')
 
+// Optional local benchmark. Compare script time on the same machine, not
+// against a fixed wall-clock threshold on CI.
+async function longReader({ page, panel, click, snapshot }) {
+  const pages = Array.from({ length: 80 }, (_, n) => [
+    '## Section ' + (n + 1),
+    ...Array.from({ length: 24 }, (_, i) => 'Rain data from station ' + (24 * n + i) + ' were unchanged.'),
+  ].join('\n\n'))
+  await click('粘贴正文')
+  // One input event avoids timing browser typing in the scroll benchmark.
+  await panel.getByLabel('论文正文', { exact: true }).evaluate((el, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, 'Rain study\n\n' + pages.join('\f'))
+  await click('开始伴读')
+  const pane = panel.locator('.pa-text-view')
+  await pane.waitFor()
+  assert.equal(await pane.locator('.pa-reading').count(), 80)
+  assert.equal(await pane.locator('.pa-para').count(), 2001)
+  const session = await page.context().newCDPSession(page)
+  await session.send('Performance.enable')
+  const scripts = async () => (await session.send('Performance.getMetrics')).metrics.find(m => m.name === 'ScriptDuration').value
+  const start = await scripts()
+  await pane.evaluate(async view => {
+    for (let i = 0; i < 120; i++) {
+      view.scrollTop += 115
+      await new Promise(requestAnimationFrame)
+    }
+  })
+  console.log('80 页长文滚动 120 帧，累计脚本用时 %d ms', Math.round((await scripts() - start) * 1000))
+  await session.detach()
+  const number = panel.getByLabel('选择页码')
+  const position = await number.inputValue()
+  assert.ok(Number(position) > 1)
+  await panel.getByRole('button', { name: '专注阅读' }).click()
+  await panel.getByRole('button', { name: '退出专注阅读' }).waitFor()
+  await snapshot('reader-long')
+  assert.equal(await number.inputValue(), position)
+  await page.keyboard.press('Escape')
+  await panel.getByRole('button', { name: '专注阅读', exact: true }).waitFor()
+  assert.equal(await number.inputValue(), position)
+  await click('换一篇')
+}
+
 module.exports = async function exercise({ page, panel, click, snapshot, requests }) {
+  if (process.env.PAPER_ATLAS_LONG_READER) await longReader({ page, panel, click, snapshot })
   const action = name => panel.getByRole('button', { name, exact: true })
   // The middle page falls entirely inside a section from page 1. Its DOM
   // spacer should disappear until the reader explicitly navigates there.
@@ -57,6 +101,12 @@ module.exports = async function exercise({ page, panel, click, snapshot, request
   assert.equal(await results.getByRole('status').innerText(), '2 / 8')
   assert.ok(await pane.evaluate(el => el.clientHeight) > fullHeight - 80)
   await snapshot('search-compact')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.paper-atlas')).colorScheme === 'dark')
+  assert.ok(await panel.evaluate(el => [el, ...el.querySelectorAll('.pa-pager,.pa-controls,.pa-find,.pa-text-view')]
+    .every(node => node.scrollWidth <= node.clientWidth + 1)))
+  await snapshot('reader-dark-narrow')
+  await page.emulateMedia({ colorScheme: 'light' })
   await action('展开结果').click()
   await action('下一处').click()
   await action('展开结果').waitFor()
@@ -83,6 +133,21 @@ module.exports = async function exercise({ page, panel, click, snapshot, request
   const back = action('后退')
   await cite('Figure 1').waitFor()
   await hit.waitFor()
+  // The full-screen popover must not let Tab reach the hidden host UI.
+  const recorder = panel.locator('.pa-head .pa-record')
+  const excerpt = action('摘录到笔记')
+  const focused = node => node.evaluate(el => el === document.activeElement)
+  await excerpt.press('Tab')
+  assert.ok(await focused(recorder))
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await focused(excerpt))
+  const settings = action('伴读设置')
+  await settings.click()
+  await panel.locator('.pa-settings').waitFor()
+  await page.keyboard.press('Escape')
+  await panel.locator('.pa-settings').waitFor({ state: 'detached' })
+  assert.ok(await focused(settings))
+  await action('退出专注阅读').waitFor()
   assert.equal(await first.locator('.pa-ref').count(), 7)
   assert.equal(await cite('[1, 2]').getAttribute('data-ref'), '4-7 4-8')
   // A notification from a previous paper must not displace the current one.

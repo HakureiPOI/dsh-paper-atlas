@@ -566,10 +566,33 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => {
         if (!expanded) return
-        const escape = e => {
-          if (root.current?.querySelector('.pa-search')) return
-          if (e.key !== 'Escape' || root.current?.querySelector('dialog[open],.pa-preview')) return
-          if (root.current?.querySelector('.pa-head.is-immersive')) return
+        const onKey = e => {
+          const panel = root.current
+          if (!panel || e.defaultPrevented || e.isComposing || !['Tab', 'Escape'].includes(e.key) || panel.querySelector('dialog[open]')) return
+          // A manual popover leaves the host tabbable behind the full-screen
+          // reader. Loop only at its boundaries, including in immersive mode.
+          if (e.key === 'Tab') {
+            if (e.ctrlKey || e.altKey || e.metaKey) return
+            const controls = [...panel.querySelectorAll('button,input,textarea,select,[tabindex],summary,a[href]')]
+            const shown = node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length
+            const first = controls.find(shown), last = controls.findLast(shown)
+            if (first && (e.target === (e.shiftKey ? first : last) || e.target === document.body)) {
+              e.preventDefault()
+              const destination = e.shiftKey ? last : first
+              destination.focus()
+            }
+            return
+          }
+          if (panel.querySelector('.pa-search,.pa-preview')) return
+          const settings = panel.querySelector('.pa-head [aria-label="伴读设置"][aria-pressed=true]')
+          if (settings) {
+            e.preventDefault()
+            e.stopPropagation()
+            settings.click()
+            settings.focus({ preventScroll: true })
+            return
+          }
+          if (panel.querySelector('.pa-head.is-immersive')) return
           e.preventDefault()
           e.stopPropagation()
           const cancel = root.current?.querySelector('.pa-reader:not([hidden]) .pa-annotate [aria-label="退出划词"]')
@@ -577,8 +600,8 @@ window.__ModuleLoader__.load({
           else closeWide()
         }
         const focus = setInterval(() => { if (!visible()) closeWide() }, 250)
-        document.addEventListener('keydown', escape, true)
-        return () => { clearInterval(focus); document.removeEventListener('keydown', escape, true) }
+        document.addEventListener('keydown', onKey, true)
+        return () => { clearInterval(focus); document.removeEventListener('keydown', onKey, true) }
       }, [expanded, visible])
       const swap = value => {
         if (value) { clearTimeout(timer.current); notify('') }
@@ -1259,7 +1282,11 @@ window.__ModuleLoader__.load({
       const byId = useMemo(() => new Map(all.map(item => [item.id, item])), [all])
       const references = state.references
       const jump = id => move(byId.get(id))
-      const preview = previews.usePreview(active, jump)
+      // Article elements are reused between scroll positions. Their callbacks
+      // must still navigate with the latest layout, zoom and history.
+      const articleActions = useRef()
+      useLayoutEffect(() => { articleActions.current = { jump, viewPage, changeFolds } })
+      const preview = previews.usePreview(active, id => articleActions.current.jump(id))
       const pinned = pins.usePins({
         preserve: () => { resume.current = snapshot() }, flash,
         closeOverlays: () => {
@@ -1328,7 +1355,7 @@ window.__ModuleLoader__.load({
           const next = new Set(folded)
           if (closed) next.delete(id)
           else next.add(id)
-          changeFolds(next)
+          articleActions.current.changeFolds(next)
         }, { className: 'pa-icon pa-fold', 'aria-expanded': !closed })
       }
       function align(pos, pane, top = false, gently = false, offsets) {
@@ -1768,11 +1795,11 @@ window.__ModuleLoader__.load({
         if (Object.hasOwn(blockLabels, kind)) {
           const graphic = row.crop && paper.pdf && h(Illustration, { page: p, row, fetchPage, expand })
           if (row.structured) return h('div', shared,
-            h(Structured, { row, math: state.math, captionQuery: query, view: () => viewPage(p, i, 'text'),
+            h(Structured, { row, math: state.math, captionQuery: query, view: () => articleActions.current.viewPage(p, i, 'text'),
               query: focus?.structure ? focus.marks : row.structured.text === row.text ? query :
                 matches?.find(part => part.field === 'structure')?.marks || quote }, graphic))
           return h('div', shared, kind === 'figure' ? graphic :
-            h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
+            h(Technical, { row, math: state.math, query, view: () => articleActions.current.viewPage(p, i, 'text') }, graphic))
         }
         const links = references?.links[p.number + '-' + i]
         const second = main === 'en' ? 'zh' : 'en'
@@ -1797,16 +1824,19 @@ window.__ModuleLoader__.load({
         ...pages.map(p => h(PaperPage, { key: p.number + '/' + (layout.edit?.revision || ''), page: p, fetchPage, zoom, references, referenceProps,
           entries: byPage.get(p.number), target: selected?.annotation, range, pickWords: marking ? pickWords : null,
           selected: !selected?.annotation && selected?.number === p.number && selected.i, read: () => setMode('read'), pick: i => viewPage(p, i, 'pdf') })))
+      // Updating the current row shouldn't typeset every paragraph in the paper.
+      const articles = useMemo(() => showText && pages.map(p => {
+        // Keep only visible DOM children so scroll hit testing remains ordered.
+        const rows = p.rows.map((r, i) => tree.cover(p.number + '-' + i, folded) ? null : paragraph(p, r, i))
+        if (!rows.some(Boolean) && tree.cover(p.number + '-0', folded)) return null
+        return h('article', { className: 'pa-reading', 'data-page': p.number, key: p.number, 'aria-label': '正文第 ' + p.number + ' 页' },
+          !rows.length && muted('本页没有可读文字，请查看原版。'), ...rows)
+      }), [showText, pages, tree, folded, byId, byRow, language, doc.translations, state.math, paper.pdf,
+        fetchPage, references, preview.preview?.ids, results, hitId, selected, quote])
       const text = showText && h('div', { className: 'pa-text-view', ref: textView, tabIndex: 0, 'aria-label': '连续正文',
         'data-face': format.face, 'data-measure': format.measure, 'data-leading': format.leading, 'data-gap': format.gap,
         onScroll: () => sync('text'), onMouseUp: capture, onKeyUp: capture },
-        ...pages.map(p => {
-          // Keep only visible DOM children so scroll hit testing remains ordered.
-          const rows = p.rows.map((r, i) => tree.cover(p.number + '-' + i, folded) ? null : paragraph(p, r, i))
-          if (!rows.some(Boolean) && tree.cover(p.number + '-0', folded)) return null
-          return h('article', { className: 'pa-reading', 'data-page': p.number, key: p.number, 'aria-label': '正文第 ' + p.number + ' 页' },
-            !rows.length && muted('本页没有可读文字，请查看原版。'), ...rows)
-        }))
+        articles)
       function bookmarkTitle(m) {
         const item = byId.get(m.number + '-' + m.i)
         return (item && (cards.copyOf(item, model).row.text || model.targets[item.id]?.label) || '原版').slice(0, 42) + ' · p.' + m.number
