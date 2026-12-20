@@ -26,6 +26,9 @@ async function body(req) {
 export function apply(ctx) {
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
   const books = new Map()
+  // Session IDs survive reopening. Late events from the old instance must
+  // never acquire the new instance's recording target or model allowance.
+  const disposed = new WeakSet()
   const get = id => {
     if (!books.has(id)) books.set(id, new Notebook(ctx, home, id))
     return books.get(id)
@@ -36,6 +39,7 @@ export function apply(ctx) {
     return book.captureTarget(question)
   }, (id, turn, target) => books.get(id)?.capture(turn, target))
   ctx.on('session/event', (session, event) => {
+    if (disposed.has(session)) return
     try { observe(session, event) }
     catch {
       const book = books.get(session.id)
@@ -43,6 +47,8 @@ export function apply(ctx) {
     }
   }, { global: true })
   ctx.on('session/disposed', session => {
+    if (disposed.has(session)) return
+    disposed.add(session)
     books.get(session.id)?.dispose()
     books.delete(session.id)
   }, { global: true })

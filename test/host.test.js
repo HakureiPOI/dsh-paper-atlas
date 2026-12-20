@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -53,7 +53,7 @@ function mount(t) {
       writeHead(n) { status = n },
       end(data) { result = JSON.parse(data) },
     }, peer)
-    assert.equal(status, code, JSON.stringify(result?.error))
+    assert.equal(status, code, result?.error ?? action)
     return result
   }
 
@@ -62,8 +62,7 @@ function mount(t) {
     return api(task, { maxRepairs: 4, ...fields, consent }, code)
   }
 
-  function beginTurn(n, question, answer, { session = 'alpha', reason = 'completed', interrupted, source = 'user' } = {}) {
-    const target = sessions.get(session)
+  function beginTurn(n, question, answer, { session = 'alpha', reason = 'completed', interrupted, source = 'user', target = sessions.get(session) } = {}) {
     let seq = n * 10
     const emit = (type, data) => listeners.get('session/event')(target, { type, data, seq: ++seq, time: 100000 + seq })
     const text = value => ({ type: 'text', text: value })
@@ -396,6 +395,12 @@ test('guide generation and retrying a local note use the active session and surv
   assert.equal(doc.notes[0].body, modelNote.body)
   assert.equal(doc.notes[0].fallback, false)
   assert.match((await api('export', { paper, format: 'html' })).content, /实验差异是多少？/)
+  ctx.llm.prepareCall.mock.mockImplementation(async () => { throw Error('offline') })
+  await api.confirmed('retry', { paper, id: note.id })
+  await setImmediate()
+  const failed = await api('state')
+  assert.match(failed.error, /已保留上一次笔记/)
+  assert.deepEqual(failed.doc.notes, doc.notes)
 })
 
 test('repairing a guide requires a fresh, single-use grant and preserves the verified sections', async t => {
@@ -1259,4 +1264,251 @@ test('optional repair requests are counted independently against the approved ca
   assert.equal(usage.repairs.calls, 1)
   assert.equal(usage.translation.calls, 1)
   assert.equal(usage.repairs.reported, 1)
+})
+
+// Fail just the atomic rename. Keep the real directory and earlier files
+// intact so a retry or an unrelated later save can reveal leaked changes.
+async function failWrite(t, file, run) {
+  const rename = fs.renameSync
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (basename(to) === file) throw new Error('disk full')
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try { await run() } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+}
+
+test('failed state writes cannot publish edits, deletes, captures or a replacement paper', async t => {
+  const { api, turn, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const { doc } = await api('save', { paper, title: '原题', body: '原文' })
+  const id = doc.notes[0].id
+  await failWrite(t, 'state.json', async () => {
+    await api('save', { paper, id, title: '未保存', body: '新内容' }, 400)
+    assert.deepEqual((await api('state')).doc, doc)
+    await api('remove', { paper, id }, 400)
+    turn(1, '失败的记录', '不应混入下一次保存')
+    await api('open', { ...bilingualArticle, scope: 'off' }, 400)
+    const after = await api('state')
+    assert.deepEqual(after.doc, doc)
+    assert.equal(after.scope, 'all')
+  })
+  await api('save', { paper, title: '新笔记', body: '成功' })
+  reopen()
+  assert.deepEqual((await api('state')).doc.notes.map(n => n.title), ['原题', '新笔记'])
+})
+
+test('failed session writes cannot activate a different paper or broaden the recording scope', async t => {
+  const { api, turn, reopen } = mount(t)
+  const { doc } = await api('open', { ...article, scope: 'off' })
+  await failWrite(t, 'session.json', async () => {
+    await api('settings', { scope: 'all', auto: true }, 400)
+    assert.equal((await api('state')).scope, 'off')
+    await api('open', bilingualArticle, 400)
+  })
+  turn(1, '不要记录', '原会话从未打开记录')
+  const check = async () => {
+    const state = await api('state')
+    assert.equal(state.scope, 'off')
+    assert.equal(state.auto, false)
+    assert.deepEqual(state.doc, doc)
+  }
+  await check()
+  reopen()
+  await check()
+})
+
+test('a failed secondary export reports a durable note once and never asks the caller to duplicate it', async t => {
+  const { api, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  await failWrite(t, 'notes.html', async () => {
+    const state = await api('save', { paper, title: '只有一次', body: '写入成功' })
+    assert.match(state.error, /已保存.*更新失败/)
+    assert.equal(state.doc.notes.length, 1)
+  })
+  reopen()
+  assert.equal((await api('state')).doc.notes.length, 1)
+})
+
+test('a failed article checkpoint cannot leak an unsaved translation into a later note', async t => {
+  const { api, ctx, reopen } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const calls = translationCalls(ctx)
+  await api.confirmed('translate-article', { paper })
+  await setImmediate()
+  await failWrite(t, 'state.json', async () => {
+    calls[0].respond([pairs[0].zh, pairs[1].en, '第二页。'])
+    await setImmediate()
+  })
+  const state = await api('state')
+  assert.equal(state.translation.status, 'error')
+  assert.equal(state.doc.translations, undefined)
+  await api('save', { paper, title: '新笔记', body: '恢复写入' })
+  reopen()
+  assert.equal((await api('state')).doc.translations, undefined)
+})
+
+test('switching models while preparing a translation prevents a send and leaves usage unchanged', async t => {
+  const { api, ctx } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const ready = Promise.withResolvers()
+  const stream = t.mock.fn(async function *() {})
+  ctx.llm.prepareCall.mock.mockImplementation(() => ready.promise)
+  await api.confirmed('translate-article', { paper })
+  await setImmediate()
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 1)
+  ctx.agents.get = () => ({ model: { current: () => ({ provider: 'mock', model: 'other' }) } })
+  ready.resolve({ config: {}, stream })
+  await setImmediate()
+  assert.equal(stream.mock.callCount(), 0)
+  const state = await api('state')
+  assert.equal(state.translation.status, 'error')
+  assert.equal(state.usage.translation, undefined)
+  assert.equal(state.doc.translationLog.calls, 0)
+})
+
+test('a translation preview cannot use non-boolean options to quote zero batches for a full job', async t => {
+  const { api, ctx } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  await api('model-plan', { paper, task: 'translate-article', refreshTerms: 'false' }, 400)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+})
+
+test('late messages and end events cannot cross turn boundaries', async t => {
+  const { api, emit } = mount(t)
+  await api('open', article)
+  const text = value => [{ type: 'text', text: value }]
+  for (const turn of [2, 3]) {
+    emit('turn/start', { turn }, turn * 10)
+    emit('user/message', { source: { kind: 'user' }, content: text('新问题') }, turn * 10 + 1)
+    emit('assistant/message', { turn: 1, message: { content: text('旧回复') } }, turn * 10 + 2)
+    if (turn === 3) {
+      emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 33)
+      emit('assistant/message', { turn, message: { content: text('新回复') } }, 34)
+    }
+    emit('turn/end', { turn, reason: { kind: 'completed' } }, turn * 10 + 5)
+  }
+  assert.deepEqual((await api('state')).doc.notes.map(n => n.answer), ['新回复'])
+})
+
+test('migration retries after a disk failure without publishing a half-migrated notebook', async t => {
+  const { api, home, reopen, ctx } = mount(t)
+  const { doc } = await api('open', bilingualArticle)
+  const root = join(home, 'paper-atlas')
+  const dir = join(root, readdirSync(root)[0], doc.paper.id)
+  const file = join(dir, 'state.json')
+  delete doc.layout
+  doc.translations = { 1: [pairs[0]] }
+  writeFileSync(file, JSON.stringify(doc))
+  reopen()
+  await failWrite(t, 'state.json', () => api('state', {}, 400))
+  assert.deepEqual(JSON.parse(readFileSync(file)), doc)
+  const migrated = await api('state')
+  assert.deepEqual(JSON.parse(readFileSync(file)), migrated.doc)
+  assert.equal(migrated.doc.layout.schema, 2)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'translations.v0.2.json'))), doc.translations)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+})
+
+test('events from a disposed session cannot spend a reopened session’s allowance', async t => {
+  const { api, reopen, turn, ctx } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const target = ctx.sessions.get('alpha')
+  reopen()
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  turn(1, '已关闭的会话', '旧事件', { target })
+  await setImmediate()
+  const state = await api('state')
+  assert.deepEqual(state.doc.notes, [])
+  assert.equal(state.allowance, 1)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+})
+
+test('an old translation cannot send a repair or revoke a new model’s note allowance', async t => {
+  const { api, ctx } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const calls = translationCalls(ctx)
+  await api.confirmed('translate-article', { paper, maxRepairs: 1 })
+  await setImmediate()
+  ctx.agents.get = () => ({ model: { current: () => ({ provider: 'mock', model: 'other' }) } })
+  await api.confirmed('enable-notes', { paper, limit: 5 })
+  calls[0].respond([pairs[0].zh])
+  await setImmediate()
+  const state = await api('state')
+  assert.equal(calls.length, 1)
+  assert.equal(state.usage.repairs, undefined)
+  assert.equal(state.doc.translations[1][0].zh, pairs[0].zh)
+  assert.equal(state.allowance, 5)
+  assert.equal(state.noteModel, 'other')
+})
+
+test('a recording opt-out remains effective in memory even if session settings cannot be saved', async t => {
+  const { api, turn } = mount(t)
+  await api('open', { ...article, auto: true })
+  await failWrite(t, 'session.json', () => api('settings', { scope: 'off', auto: false }, 400))
+  turn(1, '暂停后', '不应写入')
+  const state = await api('state')
+  assert.equal(state.record, false)
+  assert.equal(state.auto, false)
+  assert.deepEqual(state.doc.notes, [])
+})
+
+test('a failed Markdown refresh does not misclassify the old generated file as a manual edit', async t => {
+  const { api, home, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  await failWrite(t, 'notes.md', async () => {
+    const saved = await api('save', { paper, title: '第一条', body: '保留记录' })
+    assert.match(saved.error, /已保存/)
+  })
+  reopen()
+  const state = await api('save', { paper, title: '第二条', body: '恢复' })
+  assert.equal(state.doc.externalEdit, false)
+  const root = join(home, 'paper-atlas')
+  const text = readFileSync(join(root, readdirSync(root)[0], paper, 'notes.md'), 'utf8')
+  assert.match(text, /第一条/)
+  assert.match(text, /第二条/)
+})
+
+test('a note and a text annotation saved mid-translation survive the final publication and restart', async t => {
+  const { api, ctx, reopen } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const calls = translationCalls(ctx)
+  await api.confirmed('translate-article', { paper })
+  await setImmediate()
+  await api('save', { paper, title: '并行笔记', body: '原文' })
+  await api('annotate', { paper, source: 'text', page: 1, i: 0, quote: 'sample', start: 4, end: 10,
+    color: 'yellow', comment: '样本' })
+  calls[0].respond([pairs[0].zh, pairs[1].en, '第二页。'])
+  await setImmediate()
+  reopen()
+  const { doc } = await api('state')
+  assert.equal(doc.notes[0].title, '并行笔记')
+  assert.equal(doc.annotations[0].comment, '样本')
+  assert.deepEqual(doc.translations[1], pairs)
+})
+
+test('stopping all models aborts an in-flight quote and a fresh quote can start immediately', async t => {
+  const { api, ctx } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const quote = { paper, task: 'translate-article' }
+  const lookup = Promise.withResolvers()
+  let pending
+  ctx.llm.resolveModelInfo = async (provider, model, signal) => {
+    pending = signal
+    return lookup.promise
+  }
+  const dismissed = api('model-plan', quote, 400)
+  await setImmediate()
+  await api('stop-models', { paper })
+  const stopped = pending.aborted
+  lookup.resolve({})
+  await dismissed
+  assert.equal(stopped, true)
+  const next = await api('model-plan', quote)
+  assert.equal(next.batches, 1)
+  assert.equal(pending.aborted, false)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
 })
