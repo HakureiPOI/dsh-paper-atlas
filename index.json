@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Paper Atlas Beta",
+    "zh": "Paper Atlas 论文伴读 · Beta"
+  },
+  "description": {
+    "en": "Previews only. Back up your notes before switching channels.",
+    "zh": "仅收录测试版与发布候选版。切换前请备份笔记。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-paper-atlas",
+      "title": {
+        "en": "Paper Atlas Beta",
+        "zh": "Paper Atlas 论文伴读 · Beta"
+      },
+      "description": {
+        "en": "Try upcoming PDF reader improvements. This updates your existing Paper Atlas installation.",
+        "zh": "提前试用论文伴读的新功能。更新会替换当前版本，建议先备份笔记。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTUiIGZpbGw9IiMzYjMyNmEiLz48cGF0aCBmaWxsPSIjZWNmZmY4IiBkPSJNMTAgMTVxMTMtMyAyMCA0djMycS03LTctMjAtNFoiLz48cGF0aCBmaWxsPSIjZmZjYjczIiBkPSJNNTQgMTVxLTEzLTMtMjAgNHYzMnE3LTcgMjAtNFoiLz48cGF0aCBmaWxsPSIjM2IzMjZhIiBkPSJNNDEgMTNoN3YxOGwtMy41LTMtMy41IDNaIi8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNTk0OTliIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBkPSJNMTYgMjVxNSAwIDggMm0tOCA1cTUgMCA4IDIiLz48L3N2Zz4=",
+      "author": "HakureiPOI",
+      "homepage": "https://github.com/HakureiPOI/dsh-paper-atlas/tree/beta#readme",
+      "repository": {
+        "url": "https://github.com/HakureiPOI/dsh-paper-atlas"
+      },
+      "metadata": {
+        "keywords": [
+          "论文",
+          "伴读",
+          "翻译",
+          "笔记",
+          "PDF",
+          "bilingual",
+          "research",
+          "arXiv",
+          "Beta",
+          "测试版"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.0.1-rc.1",
+          "publishTimestamp": 1797752346,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/HakureiPOI/dsh-paper-atlas",
+            "commit": "b94858f6af6b84505657df647a30fe41ac0b2c17"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+          }
+        }
+      ]
+    }
+  ]
+}
