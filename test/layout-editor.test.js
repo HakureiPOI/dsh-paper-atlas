@@ -175,7 +175,7 @@ test('reject malformed edits, competing translation and layout changes during a 
 
 test('browser positions after a split or merge continue to identify unaffected rows', () => {
   let module
-  runInNewContext(readFileSync(new URL('../client.layout.js', import.meta.url), 'utf8'), {
+  runInNewContext(readFileSync(new URL('../client/client.layout.js', import.meta.url), 'utf8'), {
     window: { __ModuleLoader__: { load(chunk) { module = chunk.factory(() => ({})) } } },
   })
   const edit = { page: 1, index: 2, removed: 1, added: 2 }

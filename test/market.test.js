@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addRelease, checkIndex, release } from '../scripts/market.js'
+import { addRelease, checkIndex, checkVersion, release } from '../scripts/market.js'
 import index from '../index.json' with { type: 'json' }
 import manifest from '../package.json' with { type: 'json' }
 
@@ -52,4 +52,12 @@ test('index checks reject duplicates, redirected sources and mismatched Git meta
   assert.throws(() => check([{ ...current, publishTimestamp: 1 }]))
   assert.throws(() => check([{ ...current, engines: { dsh: '*' } }]))
   assert.throws(() => check([{ ...current, source: { ...current.source, url: 'https://example.org' } }]))
+})
+
+test('candidate builds validate against the existing stable index without becoming releases', () => {
+  checkVersion('1.0.0-rc.1', '0.9.0')
+  checkVersion('0.9.0', '0.9.0')
+  for (const version of ['0.9.0-rc.1', '1.0.0-rc.01', '1.0.0-dev', '1.0.0', '01.0.0-rc.1']) {
+    assert.throws(() => checkVersion(version, '0.9.0'))
+  }
 })

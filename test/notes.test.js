@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 function drafts(storage = new Map()) {
   let api
   const listeners = new Map()
-  runInNewContext(readFileSync(new URL('../client.notes.js', import.meta.url), 'utf8'), {
+  runInNewContext(readFileSync(new URL('../client/client.notes.js', import.meta.url), 'utf8'), {
     window: {
       __ModuleLoader__: { load(module) { api = module.factory(() => ({})) } },
       addEventListener(name, fn) { listeners.set(name, fn) },

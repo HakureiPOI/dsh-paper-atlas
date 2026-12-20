@@ -60,6 +60,17 @@ export function addRelease(versions, next) {
   versions.unshift(next)
 }
 
+// A candidate can validate its stable base, but can never be added to the index.
+export function checkVersion(current, indexed) {
+  const candidate = /^(.+)-rc\.[1-9]\d*$/.exec(current)
+  if (!candidate) {
+    assert.equal(current, indexed, 'The latest indexed release does not match package.json')
+    return
+  }
+  assert.match(candidate[1], stable)
+  assert(newer(candidate[1], indexed), 'The candidate must follow the latest stable release')
+}
+
 function main() {
   const mode = process.argv[2]
   assert(['--check', '--add'].includes(mode) && process.argv.length === 3, 'Use npm run market:check or npm run market:add')
@@ -79,8 +90,7 @@ function main() {
     addRelease(versions, readRelease(git('rev-parse', 'HEAD')))
     writeFileSync(path, JSON.stringify(index, null, 2) + '\n')
   } else {
-    assert.equal(versions[0].version, JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version,
-      'The latest indexed release does not match package.json')
+    checkVersion(JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version, versions[0].version)
   }
   console.log(name, versions[0].version, versions[0].source.commit)
 }

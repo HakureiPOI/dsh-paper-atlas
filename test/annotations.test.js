@@ -125,7 +125,7 @@ test('saving a real PDF annotation uses the cached raster, preserves links and k
 test('a split reference retains both overlapping highlights and paints only its own text run', () => {
   let helpers
   const react = { createElement: (tag, props, text) => ({ tag, props, text }) }
-  runInNewContext(readFileSync(new URL('../client.annotations.js', import.meta.url), 'utf8'), {
+  runInNewContext(readFileSync(new URL('../client/client.annotations.js', import.meta.url), 'utf8'), {
     window: { __ModuleLoader__: { load(m) { helpers = m.factory(() => react) } } },
   })
   const marks = [

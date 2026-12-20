@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 
 let pins
-runInNewContext(readFileSync(new URL('../client.pin.js', import.meta.url), 'utf8'), {
+runInNewContext(readFileSync(new URL('../client/client.pin.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load(module) { pins = module.factory(() => ({})) } } },
 })
 

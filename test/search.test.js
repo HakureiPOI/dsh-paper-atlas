@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import assert from 'node:assert/strict'
 let api
-runInNewContext(readFileSync(new URL('../client.search.js', import.meta.url), 'utf8'), {
+runInNewContext(readFileSync(new URL('../client/client.search.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load(mod) { api = mod.factory(() => ({})) } } },
 })
 const book = api.index([

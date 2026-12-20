@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 let sectionTree
-runInNewContext(readFileSync(new URL('../client.index.js', import.meta.url), 'utf8'), {
+runInNewContext(readFileSync(new URL('../client/client.index.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load(module) { sectionTree = module.factory(() => ({})).sectionTree } } },
 })
 const heading = level => ({ kind: 'heading', level })

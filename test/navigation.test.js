@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 
 let helpers
-runInNewContext(readFileSync(new URL('../client.history.js', import.meta.url), 'utf8'), {
+runInNewContext(readFileSync(new URL('../client/client.history.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load(module) { helpers = module.factory() } } },
 })
 
