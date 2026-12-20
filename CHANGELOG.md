@@ -1,5 +1,12 @@
 # 更新记录
 
+## v1.0.1-rc.1
+
+本地候选版，尚未发布到 GitHub 或插件索引。Windows 桌面客户端可[从解压目录试用](docs/install.md#在-windows-桌面客户端试用候选版)。
+
+- **PDF 阅读**　缺少 Poppler 工具时，自动使用随包提供的 PDFium 解析文字、渲染页面和定位内部链接。读本地 PDF 无需另装引擎或调用模型。扫描件仍需 OCR 才能搜字。
+- **阅读窗口**　专注和沉浸模式为 Windows 标题栏留出空间。点「退出沉浸」恢复工具栏，再点「退出专注」回到侧栏，也可按 Esc 逐层退出。
+
 ## v1.0.0
 
 从 0.9.0 升级前请[备份会话与论文](docs/data.md#备份与恢复)。可在 DSH「发现」中更新，或从 [GitHub Release](https://github.com/HakureiPOI/dsh-paper-atlas/releases/tag/v1.0.0) 下载本地安装包、图文手册和 SHA256 校验文件。
