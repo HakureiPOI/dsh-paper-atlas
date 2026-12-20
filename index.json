@@ -39,6 +39,18 @@
       },
       "versions": [
         {
+          "version": "0.7.0",
+          "publishTimestamp": 1797737612,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/HakureiPOI/dsh-paper-atlas",
+            "commit": "877e92401f320fdd2c3a7a3299f76d5eaa9a963c"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+          }
+        },
+        {
           "version": "0.6.0",
           "publishTimestamp": 1797730774,
           "source": {
