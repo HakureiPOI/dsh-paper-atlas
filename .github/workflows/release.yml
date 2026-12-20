@@ -1,0 +1,71 @@
+name: Publish Paper Atlas
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.x'
+          package-manager-cache: false
+      - name: Check the tagged commit against the stable index
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          git merge-base --is-ancestor HEAD origin/main
+          git show origin/main:index.json > index.json
+          test "$(git rev-parse HEAD)" = "$(node -p "require('./index.json').plugins[0].versions[0].source.commit")"
+          npm run market:check
+      - name: Prepare PDF and manual tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y poppler-utils
+          python3 -m venv "$RUNNER_TEMP/manual"
+          "$RUNNER_TEMP/manual/bin/python" -m pip install markdown-it-py==3.0.0
+          echo "$RUNNER_TEMP/manual/bin" >> "$GITHUB_PATH"
+      - name: Run checks and build offline assets
+        run: |
+          npm run check
+          npm run test:upgrade
+          npm run check:package
+          npm run build:release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: |
+            dist/*.tgz
+            dist/*.zip
+            dist/SHA256SUMS.txt
+            dist/release-notes.md
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-files
+      - name: Publish the verified tag and files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "Paper Atlas $GITHUB_REF_NAME" --notes-file release-notes.md \
+            "dsh-paper-atlas-$version.tgz" "Paper-Atlas-$version.zip" SHA256SUMS.txt

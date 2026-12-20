@@ -1,6 +1,6 @@
 {
   "name": "dsh-paper-atlas",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Paper Atlas · DSH 连续 PDF 阅读、章节大纲、中英双语伴读与讨论笔记",
   "type": "module",
   "main": "./index.js",
@@ -30,6 +30,7 @@
     "test:web": "node scripts/smoke.cjs",
     "test:web:structured": "node scripts/smoke.cjs --structured",
     "test:upgrade": "node scripts/test-upgrade.js",
+    "build:release": "bash scripts/build-release.sh",
     "check:package": "node scripts/check-package.js",
     "check": "node scripts/check.js && npm test",
     "dev": "node scripts/dev.js",

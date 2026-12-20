@@ -1,4 +1,4 @@
-# 源码维护与候选版验收
+# 源码维护与正式发布
 
 以下命令在同版本源码仓库根目录运行。安装包只供加载插件，文档、测试脚本、示例和样稿均保留在源码树中。先按[环境说明](install.md)检查本机工具，使用临时会话和仓库样稿，避免读取日常配置或发送真实论文。
 
@@ -9,7 +9,7 @@
 | `npm run check` | Node.js 语法检查和单元测试。留意跳过的真实 PDF 用例，完整验收前补齐 Poppler |
 | `npm run test:upgrade` | 本地 Git 历史须有 0.9.0 发布提交，需 Node.js、npm、tar。用 0.9.0 写入临时数据，再由当前源码读取、修改并重开。无需联网或真实模型 |
 | `npm run check:package` | 自动执行 `npm pack --ignore-scripts` 并检查包内容，无需预先生成安装包 |
-| `npm run market:check` | 使用完整的 Git 发布历史，核对稳定版索引及其固定提交。本次 RC 保持索引首项 0.9.0 |
+| `npm run market:check` | 使用完整的 Git 发布历史，核对稳定版索引及其固定提交。在已更新索引的 main 上运行 |
 | `npm run dev -- --dump-config` | 核对临时 Web 配置是否包含 dsh-paper-atlas。实际加载由 Web 测试检查 |
 | `npm run test:web` | 用临时 Web 工作区和预设回复验证阅读、任务确认、翻译、批注、笔记与离线导出 |
 | `npm run test:web:structured` | 验证 PDF 与 HTML、LaTeX 配套导入、来源切换、表格追问、讲解回跳和离线输出 |
@@ -33,18 +33,17 @@ PAPER_ATLAS_READER_ONLY=1 PAPER_ATLAS_LONG_READER=1 npm run test:web
 
 ## 核对交付物
 
-[查看 rc.1 验收记录](acceptance.md)。要保留最新 LoRA 离线示例，先建一个空目录，将 `PAPER_ATLAS_EXAMPLES` 指向该目录后运行 `npm run test:web`。测试通过后目录内会有 `lora.md` 和 `lora.html`。
+[查看 1.0.0 验收记录](acceptance.md)。要保留最新 LoRA 离线示例，先建一个空目录，将 `PAPER_ATLAS_EXAMPLES` 指向该目录后运行 `npm run test:web`。测试通过后目录内会有 `lora.md` 和 `lora.html`。
 
-- 需要留存安装包时，使用下面的命令输出到新目录。核对运行文件，确认没有文档目录、示例、样稿或用户数据。
+### 发布稳定版
 
-  ```sh
-  out="$(mktemp -d)"
-  npm pack --ignore-scripts --pack-destination "$out"
-  tar -tzf "$out/dsh-paper-atlas-1.0.0-rc.1.tgz"
-  printf '%s\n' "$out"
-  ```
+1. 在发布分支更新 `package.json`、使用指南和[更新记录](../CHANGELOG.md)。执行上方回归测试与 `npm run check:package`。候选版保留本地测试，跳过下面的正式发布步骤。
+2. 在 Linux 上准备 Bash、Python 3、`markdown-it-py==3.0.0`、Poppler 和 Node.js。运行 `npm run build:release`，检查 `dist/` 下的安装包、离线 ZIP 和校验清单。解压 ZIP 后打开 `index.html` 测试图文导航和互动示例。
+3. 将验证后的代码合入 `main`，在该提交创建与版本一致的标签，例如 `v1.0.0`。运行 `npm run market:add`，再运行 `npm run market:check`。单独提交 `index.json`，确保新版本的来源与标签指向同一提交。历史版本保持不变。
+4. 获得发布授权后，一起推送 `main` 和该版本标签。GitHub Actions 校验标签、[稳定索引](https://raw.githubusercontent.com/HakureiPOI/dsh-paper-atlas/main/index.json)和安装包，生成 GitHub Release。核对发布页上的三个附件，下载到同一目录后运行 `sha256sum -c SHA256SUMS.txt`。在 DSH「发现」中刷新，检查旧版本能否更新。
 
-- 候选版只在内部使用本地包，不运行 `market:add`，不改已发布提交。稳定版历史见[更新记录](../CHANGELOG.md)，已发布的安装来源见[索引](../index.json)。
+### 排查入口
+
 - 排查入口依次为 `index.js` 的宿主注册、`client/client.js` 加载的界面模块、`lib/notebook.js` 的会话与存储、`lib/model-tasks.js` 的模型授权及 `lib/export.js` 的副本生成。
 
 [返回首页](../README.md) · [故障排查](troubleshooting.md)

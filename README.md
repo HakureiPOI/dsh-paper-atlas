@@ -2,18 +2,21 @@
 
 在 DeepSeek Harness（DSH）Web 会话右侧读论文。可以对照 PDF 核实公式，带着原文追问，把批注和讨论保存为 Markdown 或离线 HTML。
 
-**1.0.0-rc.1 供内部试用。** 请用本地安装包。插件索引仍为稳定版 0.9.0，「发现 → 更新」无法安装本次候选版。
+**1.0.0 正式版** · [安装包和离线手册](https://github.com/HakureiPOI/dsh-paper-atlas/releases/tag/v1.0.0) · [更新记录](CHANGELOG.md)
 
-## 安装到 Web 会话
+## 在 DSH 里安装和更新
 
-在运行 DSH 的主机上准备 Node.js `^24.22.3 || >=26.13.1`、DSH CLI（验证版本 `0.3.0-rc.4`）和 pnpm。阅读 PDF 和 arXiv 还需要 Poppler。已有旧版请先看[备份与迁移](docs/install.md)。
+在运行 DSH 的主机上准备 Node.js `^24.22.3 || >=26.13.1`、DSH CLI（验证版本 `0.3.0-rc.4`）和 pnpm。阅读 PDF 和 arXiv 还需要 Poppler。已有旧版请先[备份](docs/data.md#备份与恢复)。
 
-把安装包保存在固定目录，在该目录用运行 DSH 的同一用户执行以下命令。若已有 Web 服务，只执行第一行，再重启原服务并刷新页面。
+1. 在「插件 → 实验性插件」启用「自定义插件索引」。
+2. 打开「发现 → 添加索引源」，填入下方地址。已经添加过的用户直接刷新。
+3. 在「Paper Atlas 论文伴读」卡片点「安装」或「更新」，核对版本和仓库再确认。
 
-```sh
-dsh plugin --profile web add ./dsh-paper-atlas-1.0.0-rc.1.tgz
-dsh web
+```text
+https://raw.githubusercontent.com/HakureiPOI/dsh-paper-atlas/main/index.json
 ```
+
+原来从 Git 分支、源码或本地包安装的用户，请看[切换安装来源](docs/install.md#切换到插件索引)。离线用户可从发布页下载 `Paper-Atlas-1.0.0.zip`，解压后打开 `index.html`，按[本地安装说明](docs/install.md#安装本地包)操作。
 
 ## 五分钟上手
 
@@ -41,4 +44,4 @@ dsh web
 | 解决导入、翻译或存储问题 | [故障排查](docs/troubleshooting.md) |
 | 运行验收脚本、查看版本变化 | [维护与验收](docs/maintenance.md) · [更新记录](CHANGELOG.md) |
 
-文档和示例链接适用于同版本源码或内部试用资料。单独的插件安装包只包含运行文件、说明首页和第三方声明。
+文档和示例链接适用于同版本源码或离线手册。单独的插件安装包只包含运行文件、说明首页和第三方声明。
