@@ -154,6 +154,40 @@ test('cancelling a pending provider call releases the caller and skips subsequen
 })
 
 const article = (ctx, pages, options) => translateArticle(ctx, 'current', paper, pages, options)
+
+test('approved terms survive repair, both directions, inline notation and a term-only row', async () => {
+  const terms = [{ en: 'matrix', zh: '矩阵' }]
+  const ctx = host(segments => segments.map(({ id, target }) => ({
+    id, text: !id && ctx.requests.length === 1 ? '标记已丢失' :
+      target === 'zh' ? '计算⟦PA1⟧与⟦PA0⟧。' : 'Use the ⟦PA0⟧.',
+  })))
+  const text = 'Compute the matrix and $matrix$.'
+  const result = await article(ctx, [{ number: 1, rows: [{ text }, { text: '使用矩阵。' }, { text: 'Matrix' }] }], { terms })
+  assert.equal(ctx.requests.length, 2)
+  assert.deepEqual(ctx.requests[0].input.segments.map(t => t.text), ['Compute the ⟦PA1⟧ and ⟦PA0⟧.', '使用⟦PA0⟧。'])
+  assert.deepEqual(ctx.requests[1].input.segments[0].locked, { '⟦PA1⟧': 'matrix' })
+  assert.deepEqual(result[1][0], { source: 'en', en: text, zh: '计算矩阵与$matrix$。' })
+  assert.equal(result[1][1].en, 'Use the matrix.')
+  assert.equal(result[1][2].zh, '矩阵')
+})
+
+test('updating the glossary only translates cached conflicts and keeps untranslated rows pending', async () => {
+  const terms = [{ en: 'rank', zh: '秩' }]
+  const pages = [{ number: 1, rows: [{ text: 'Estimate rank.' }, { text: 'Use rank.' }, { text: 'Measure rank.' }] }]
+  const translations = { 1: [{ source: 'en', en: 'Estimate rank.', zh: '估计排名。' }, { source: 'en', en: 'Use rank.', zh: '使用秩。' }, null] }
+  const ctx = host(() => [{ id: 0, text: '估计⟦PA0⟧。' }])
+  const result = await article(ctx, pages, { terms, translations, refreshTerms: true })
+  assert.equal(ctx.requests[0].input.segments.length, 1)
+  assert.deepEqual(result[1].map(pair => pair?.zh), ['估计秩。', '使用秩。', undefined])
+  assert.equal(translations[1][0].zh, '估计排名。')
+})
+
+test('whole-term translations never need a provider', async () => {
+  const rows = [{ text: 'Low-rank adaptation' }, { text: '低秩适配' }]
+  const result = await article({}, [{ number: 8, rows }], { terms: [{ en: 'low-rank adaptation', zh: '低秩适配' }] })
+  assert.equal(result[8][0].zh, '低秩适配')
+  assert.equal(result[8][1].en, 'low-rank adaptation')
+})
 const translated = segments => segments.map(({ id, target }) => ({ id, text: target === 'zh' ? '中文译文 ' + id : 'English ' + id }))
 
 test('a short article crosses page and chapter boundaries in one request, skipping metadata and diagrams', async () => {

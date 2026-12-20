@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Rainfall · structured reading sample</title></head>
+<body>
+<article class="ltx_document">
+  <h1 class="ltx_title ltx_title_document">A small language for observing rainfall</h1>
+  <p>Paper Atlas · Selected structures from the worked example.</p>
+  <h2><span class="ltx_tag ltx_tag_section">1 </span>Comparing daily records</h2>
+  <table class="ltx_equation">
+    <tr><td><math display="block" alttext="\mu_n=\frac{\sum_{i=1}^n w_i x_i}{\sum_{i=1}^n w_i}\quad w_i\geq 0">
+      <mtext>Weighted mean</mtext>
+    </math></td><td><span class="ltx_tag ltx_tag_equation">(1)</span></td></tr>
+  </table>
+  <figure class="ltx_float ltx_float_algorithm">
+    <figcaption><span>Algorithm 1 </span>Weighted mean of rainfall readings</figcaption>
+    <pre>Input: readings X, weights W
+Output: weighted mean
+1: sum ← 0, total ← 0
+2: for each (x, w) in (X, W) do
+3:    if w &gt; 0 then
+4:       sum ← sum + w · x
+5:       total ← total + w
+6:    end if
+7: end for
+8: return sum / total</pre>
+  </figure>
+  <h2>2 A grammar for observations</h2>
+  <h3>Seasonal patterns and missing values</h3>
+  <h2>3 Acceptance rules</h2>
+  <table class="ltx_equation">
+    <tr><td><math display="block"><semantics><mtext>Acceptance criterion</mtext>
+      <annotation encoding="application/x-tex">\forall x\in X:x\geq 0 \land \exists w\in W:w&gt;0</annotation>
+    </semantics></math></td><td><span class="ltx_tag ltx_tag_equation">(2)</span></td></tr>
+  </table>
+  <figure class="ltx_table">
+    <figcaption>Table 1: Summary of recorded values.</figcaption>
+    <table class="ltx_tabular">
+      <thead><tr><th>Station</th><th>Count</th><th>Maximum</th></tr></thead>
+      <tbody>
+        <tr><td>North</td><td>120</td><td>87 mm</td></tr>
+        <tr><td>South</td><td>116</td><td>63 mm</td></tr>
+      </tbody>
+    </table>
+  </figure>
+  <h3>Concluding remarks</h3>
+</article>
+</body>
+</html>

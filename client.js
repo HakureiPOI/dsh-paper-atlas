@@ -1,8 +1,13 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
-  deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js', './client.search.js'],
+  deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js', './client.search.js',
+    './client.annotations.js', './client.layout.js', './client.glossary.js', './client.center.js'],
   factory(require) {
+    const annotations = require('./client.annotations.js')
+    const correction = require('./client.layout.js')
+    const terms = require('./client.glossary.js')
+    const center = require('./client.center.js')
     const bookSearch = require('./client.search.js')
     const pins = require('./client.pin.js')
     const indexView = require('./client.index.js')
@@ -23,6 +28,10 @@ window.__ModuleLoader__.load({
       btn(title, () => change(key), { key, 'aria-pressed': current === key })))
 
     const styles = `
+    ${annotations.styles}
+    ${correction.styles}
+    ${center.styles}
+    ${terms.styles}
     ${previews.styles}
     ${indexView.styles}
     ${pins.styles}
@@ -272,6 +281,15 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-figure .pa-crop,.paper-atlas .pa-detail .pa-crop{display:block;position:relative;overflow:hidden;background:white;width:100%;border:0;border-radius:3px;padding:0;text-align:center;cursor:zoom-in;color:#50615e}
     .paper-atlas .pa-crop img{position:absolute;max-width:none;max-height:none;pointer-events:none}
     .paper-atlas .pa-technical{border:1px solid var(--edge);background:var(--base);border-radius:7px;overflow:hidden;cursor:default}
+    .paper-atlas .pa-data{max-width:100%;overflow:auto;padding:6px 12px 10px;user-select:text}
+    .paper-atlas .pa-data table{border-collapse:collapse;width:100%;font:normal .88em/1.5 var(--prose);font-variant-numeric:tabular-nums}
+    .paper-atlas .pa-data :is(th,td){padding:.45em .75em;white-space:nowrap;text-align:left;border-bottom:1px solid var(--edge)}
+    .paper-atlas .pa-data tr:first-child{color:var(--teal);font-weight:600}
+    .paper-atlas .pa-data tr:nth-child(even){background:var(--pad)}
+    .paper-atlas .pa-structured>.pa-muted{margin:7px 12px}
+    .paper-atlas .pa-procedure{font:600 .94em/1.5 var(--prose);padding:.65em .9em 0;user-select:text}
+    .paper-atlas .pa-settings .pa-box .pa-muted{margin:4px 0}
+    .paper-atlas .pa-drop.pa-companion{padding:8px 12px;margin:6px 0 9px}
     .paper-atlas .pa-technical .pa-figure{max-width:100%;padding:.65em;background:#fff}
     .paper-atlas .pa-legend,.paper-atlas .pa-detail .pa-bar{font:500 12px/1.5 system-ui;color:var(--sub);display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:5px 12px;background:var(--pad)}
     .paper-atlas .pa-legend strong,.paper-atlas .pa-detail strong{color:var(--teal);margin-right:auto}
@@ -370,6 +388,9 @@ window.__ModuleLoader__.load({
       const [kind, mode] = useState(!state.candidate && /\.pdf$/i.test(oldSource) ? 'pdf' : 'arxiv')
       const [arxiv, setArxiv] = useState(state.candidate || (oldSource.startsWith('https://arxiv.org/abs/') ? oldSource : ''))
       const [file, setFile] = useState()
+      const [smart, setSmart] = useState(state.smart !== false)
+      const [attach, setAttach] = useState(false)
+      const [extra, setExtra] = useState()
       const [text, setText] = useState('')
       const [ai, setAI] = useState(state.active || state.auto ? state.ai : true)
       const [record, toggle] = useState(state.active ? state.record : true)
@@ -381,8 +402,15 @@ window.__ModuleLoader__.load({
         setReading(true)
         try {
           const value = kind === 'pdf' ? await fileData(file) : data
+          let companion
+          if (kind === 'pdf' && attach && extra) {
+            if (extra.size > 2 * 1024 * 1024 || !/\.(html?|tex)$/i.test(extra.name)) {
+              throw Error('请选择 2 MiB 以内的 HTML 或 .tex 文件，也可移除后只导入 PDF。')
+            }
+            companion = { format: /\.tex$/i.test(extra.name) ? 'LaTeX' : 'HTML', data: await fileData(extra) }
+          }
           if (await send({ action: 'open', kind, name: kind === 'pdf' ? file.name : undefined,
-            data: value, ai, record, auto: record && auto })) done()
+            data: value, ai, record, auto: record && auto, smart, companion })) done()
         } catch (e) { fail(e.message) }
         finally { setReading(false) }
       }
@@ -398,6 +426,16 @@ window.__ModuleLoader__.load({
           : kind === 'arxiv' ? h('input', { value: arxiv, placeholder: 'arXiv 链接或编号，如 2106.09685', 'aria-label': 'arXiv 链接或编号',
             onChange: e => setArxiv(e.target.value) })
             : h('textarea', { value: text, rows: 8, placeholder: '首行写论文标题，其余粘贴摘要或正文。', 'aria-label': '论文正文', onChange: e => setText(e.target.value) }),
+        kind === 'arxiv' && h(Fragment, null,
+          tick('智能解析论文结构', smart, setSmart),
+          muted(smart ? '优先匹配 arXiv HTML，其次尝试 LaTeX。未匹配的内容保留 PDF 原版。' : '仅下载 PDF，按原版布局解析。')),
+        kind === 'pdf' && (attach ? h('div', null,
+          line(h('strong', null, '补充同一版本的源文件'), tag('移除', () => { setAttach(false); setExtra() })),
+          h('label', { className: 'pa-drop pa-companion' },
+            h('input', { type: 'file', accept: '.html,.htm,.tex', 'aria-label': '补充源文件', onChange: e => setExtra(e.target.files[0]) }),
+            extra?.name || '选择 HTML 或 .tex 文件'),
+          muted('限 2 MiB。只在 DSH 主机核对标题和结构，不联网查找来源。'))
+          : line(tag('＋ 补充 HTML 或 LaTeX', () => setAttach(true)), muted('可选'))),
         h('div', { className: 'pa-box' },
           tick('使用当前会话模型生成导读、自测和翻译', ai, setAI),
           muted(ai ? '导读发送节选，翻译会发送论文正文，长文按章节处理。启用记录后也会发送新增问答，可能产生费用。' : '本地摘录模式，不额外调用模型。'),
@@ -407,7 +445,7 @@ window.__ModuleLoader__.load({
         line(h('button', { className: 'pa-main', type: 'submit', disabled: busy || reading || !data },
           busy || reading ? '正在导入…' : '开始伴读'), state.active && btn('取消', done)),
         !state.active && kind === 'arxiv' && !data && (record && auto
-            ? btn('等待下一条 arXiv 链接', () => send({ action: 'settings', ai, auto: true, record: true }), { disabled: busy })
+            ? btn('等待下一条 arXiv 链接', () => send({ action: 'settings', ai, auto: true, record: true, smart }), { disabled: busy })
             : muted('也可以在对话中提供 arXiv 链接，伴读会自动识别。')))
     }
 
@@ -432,15 +470,20 @@ window.__ModuleLoader__.load({
         current.current = merged
         set(merged)
       }
-      async function send(input) {
+      async function send(input, report = fail) {
         const id = ++requests.current
         fail('')
         setWorking(true)
         try {
           const result = await api(sessionId, input)
-          if (id === requests.current) accept(result)
+          if (id === requests.current) {
+            accept(result)
+            const info = input.action === 'open' && result.doc?.layout?.structure
+            if (info) flash(info.formats.length ? '已匹配 ' + info.formats.join('、') + ' 结构，可在伴读设置中查看详情。'
+              : '已使用 PDF 版面解析。' + info.notes.join('。'))
+          }
           return true
-        } catch (err) { fail(err.message); return false }
+        } catch (err) { report(err.message); return false }
         finally { if (id === requests.current) setWorking(false) }
       }
       useEffect(() => {
@@ -482,7 +525,9 @@ window.__ModuleLoader__.load({
           if (root.current?.querySelector('.pa-head.is-immersive')) return
           e.preventDefault()
           e.stopPropagation()
-          closeWide()
+          const cancel = root.current?.querySelector('.pa-reader:not([hidden]) .pa-annotate [aria-label="退出划词"]')
+          if (cancel) cancel.click()
+          else closeWide()
         }
         const focus = setInterval(() => { if (!visible()) closeWide() }, 250)
         document.addEventListener('keydown', escape, true)
@@ -509,7 +554,7 @@ window.__ModuleLoader__.load({
               : h(Fragment, null,
                 state.candidate && h('div', { className: 'pa-notice' }, '对话提到 arXiv ' + state.candidate + ' ', tag('查看', () => swap(true))),
                 h(Paper, { key: doc.paper.id + String(doc.paper.pdf), doc, state, send, flash, fail, append, root, working, expanded, setExpanded, closeWide,
-                  size, setSize, warm, setWarm, change: () => swap(true) })))
+                  size, setSize, warm, setWarm, error, change: () => swap(true) })))
     }
 
     function Steps({ items }) {
@@ -562,7 +607,9 @@ window.__ModuleLoader__.load({
 
     const paths = {
       back: 'M21 12H3m8-8-8 8 8 8', forward: 'M3 12h18m-8-8 8 8-8 8',
+      annotate: 'M4 15L15 4l5 5L9 20H4zM12 7l5 5M3 21h18',
       bookmark: 'M6 3h12v18l-6-4-6 4z',
+      translation: 'M3 5h11M8 3v2m4 0c-1 6-5 10-9 11m2-8 5 6m1 7 5-12 5 12m-8-4h6',
       gallery: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
       pin: 'M14 3l7 7-4 1-4 4-1 5-8-8 5-1 4-4zM8 16l-6 6',
       dock: 'M3 4h18v16H3zM13 4v16m3-12h2m-2 4h2',
@@ -578,6 +625,7 @@ window.__ModuleLoader__.load({
       quiet: 'M3 4h18M3 20h18M7 9h10M7 12h10M7 15h6',
       chrome: 'M3 4h18v16H3zM3 9h18M3 15h18',
       settings: 'M3 7h5m4 0h9M3 17h9m4 0h5M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+      terms: 'M5 3h15v15H6a2 2 0 0 0 0 4h14M4 20V5a2 2 0 0 1 2-2m3 11 3-8 3 8m-5-2h4',
       find: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
       note: 'M5 4h11l3 3v13H5zM8 10h7m-7 4h5',
       ask: 'M4 5h16v12H9l-5 4V5zm5 5.9h.1m3 0h.1m3 0h.1',
@@ -629,13 +677,14 @@ window.__ModuleLoader__.load({
       }
       return result
     }
-    function TypePanel({ format, size, change, warm, setWarm, download, close }) {
+    function TypePanel({ format, size, change, warm, setWarm, download, editLayout, close }) {
       const field = (label, control) => h('div', { className: 'pa-type-field' }, label, control)
       const option = (label, key) => field(label, choices(label, typeOptions[key], format[key],
         value => change({ ...format, [key]: value }, size)))
       return h('section', { className: 'pa-type', 'aria-label': '阅读设置' },
         h('div', { className: 'pa-bar' }, h('strong', null, '正文排版'),
-          actions(download && btn('下载原 PDF', download, { className: 'pa-quiet' }),
+          actions(editLayout && btn('版面纠错', editLayout, { className: 'pa-quiet' }),
+            download && btn('下载原 PDF', download, { className: 'pa-quiet' }),
             btn('重置排版', () => change(defaultType, 18), { className: 'pa-quiet', title: '恢复默认字号与排版，保留背景' }),
             icon('close', '关闭阅读设置', close))),
         h('div', { className: 'pa-type-grid' },
@@ -689,14 +738,16 @@ window.__ModuleLoader__.load({
       return [asset, () => { set(null); tryAgain(retry + 1) }]
     }
 
-    function PaperPage({ page, fetchPage, selected, pick, zoom, read, references, referenceProps }) {
+    function PaperPage({ page, fetchPage, selected, pick, zoom, read, references, referenceProps, entries, target, range, pickWords }) {
       const ref = useRef()
       const [asset, retry] = usePageImage(ref, page.number, fetchPage)
       return h('div', { ref, className: 'pa-leaf', 'data-page': page.number, 'aria-label': '原版第 ' + page.number + ' 页',
         style: { width: zoom + '%', '--zoom': zoom / 100, aspectRatio: asset?.width ? asset.width / asset.height : page.aspect } },
         asset?.image ? h(Fragment, null,
           h('img', { src: asset.image, alt: 'PDF 第 ' + page.number + ' 页', draggable: false }),
-          ...page.rows.flatMap((row, i) => (row.boxes || []).map((b, j) => btn('', () => pick(i), {
+          h(annotations.Ink, { entries, target }),
+          pickWords ? h(annotations.Words, { page: page.number, words: asset.words, selection: range, pick: pickWords }) :
+          h(Fragment, null, ...page.rows.flatMap((row, i) => (row.boxes || []).map((b, j) => btn('', () => pick(i), {
             key: i + '-' + j, className: 'pa-overlay' + (selected === i ? ' is-current' : ''),
             'data-row': i, 'aria-hidden': j ? true : undefined, 'aria-label': j ? undefined : '对照这段原文 · ' + (row.text || '图表').slice(0, 48),
             tabIndex: j ? -1 : 0,
@@ -710,16 +761,18 @@ window.__ModuleLoader__.load({
               ...referenceProps(link, row.text.slice(start, end)), tabIndex: j ? -1 : 0, 'aria-hidden': !!j,
               style: { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' },
             }))
-          }))
+          })))
           : h('div', { className: 'pa-info' }, asset?.error ? h(Fragment, null, asset.error, ' ', tag('重试', retry), ' ', tag('阅读文字', read))
             : '第 ' + page.number + ' 页'))
     }
 
     // Only the host's freshly typeset MathML goes into the math container.
     // Prose, code and unsupported expressions always remain React text nodes.
-    function typeset(text, math, query, links, referenceProps) {
+    function typeset(text, math, query, links, referenceProps, marks, target) {
       const parts = math && Object.hasOwn(math, text) ? math[text] : null
-      if (!parts && !links?.length) return highlighted(text, query)
+      const display = (value, offset) => marks?.length
+        ? annotations.paint(value, offset, marks, target, (s, start) => highlighted(s, query, start)) : highlighted(value, query, offset)
+      if (!parts && !links?.length) return display(text, 0)
       let offset = 0
       const nodes = []
       const plain = (str, start) => {
@@ -727,13 +780,13 @@ window.__ModuleLoader__.load({
         for (const link of links || []) {
           const a = link.start - start, b = link.end - start
           if (a < last || b > str.length) continue
-          if (a > last) nodes.push(highlighted(str.slice(last, a), query, start + last))
+          if (a > last) nodes.push(display(str.slice(last, a), start + last))
           const label = str.slice(a, b)
-          nodes.push(btn(highlighted(label, query, start + a), undefined,
+          nodes.push(btn(display(label, start + a), undefined,
             { key: link.start, className: 'pa-ref', ...referenceProps(link, label) }))
           last = b
         }
-        if (last < str.length) nodes.push(highlighted(str.slice(last), query, start + last))
+        if (last < str.length) nodes.push(display(str.slice(last), start + last))
       }
       for (const part of parts || [{ text }]) {
         if (part.html) nodes.push(h('span', { key: offset, className: 'pa-math', title: part.text, dangerouslySetInnerHTML: { __html: part.html } }))
@@ -786,6 +839,50 @@ window.__ModuleLoader__.load({
         btn(asset?.image ? cropImage(detail) : asset?.error ? title : '正在加载原图…',
           asset?.error ? retry : () => expand(detail),
           { className: 'pa-crop', disabled: !asset, style: { aspectRatio: ratio }, title, 'aria-label': title }))
+    }
+
+    function StructureStatus({ info }) {
+      const { formats, counts, origin, notes, id } = info
+      const title = formats.length ? origin + ' · ' + formats.join(' + ') : 'PDF 版面解析'
+      const summary = Object.entries({ heading: '章节', equation: '公式', table: '表格', algorithm: '算法' })
+        .filter(([key]) => counts[key]).map(([key, name]) => name + ' ' + counts[key]).join(' · ')
+      return h('div', { className: 'pa-box' },
+        line(h('strong', null, '解析来源'), h('span', { className: 'pa-badge' }, title)),
+        id && muted('arXiv ' + id),
+        summary && h('div', null, summary),
+        notes.length > 0 && muted(notes.join('。') + '。'),
+        summary && muted('只在对应位置补充源文件内容，未匹配处保留 PDF。请对照原图核对数值与符号。'))
+    }
+
+    function Structured({ row, children, view, math, query, captionQuery }) {
+      const { kind, text, cells, num, format, stacked } = row.structured
+      const [copied, setCopied] = useState('')
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(text); setCopied('已复制') }
+        catch { setCopied('请选中文本复制') }
+      }
+      const label = kind === 'table' ? '表格' : blockLabels[kind]
+      const equation = kind === 'equation'
+      // The searchable table source is TSV. Tabs and newlines each occupy one offset.
+      let offset = 0
+      function tableCell(cell, key) {
+        const result = h('td', { key }, highlighted(cell, query, offset))
+        offset += cell.length + 1
+        return result
+      }
+      const raw = h('pre', null, h('code', null, highlighted(text, query)))
+      return h('div', { className: 'pa-technical pa-structured' },
+        h('div', { className: 'pa-legend' },
+          h('strong', null, label, num && ' ' + num, ' · ', format),
+          tag('定位原版', view), tag(copied || (cells ? '复制表格' : equation || format === 'LaTeX' ? '复制源码' : '复制文本'), copy)),
+        kind === 'algorithm' && h('div', { className: 'pa-procedure' }, highlighted(row.text.split('\n')[0], captionQuery)),
+        cells ? h('div', { className: 'pa-data' }, h('table', { 'aria-label': '表格 ' + num },
+          h('tbody', null, ...cells.map((line, i) => h('tr', { key: i },
+            ...line.map(tableCell)))))) :
+          equation && math && Object.hasOwn(math, text) ? h(Fragment, null,
+            typeset(text, math, query), h('details', null, h('summary', null, '查看公式源码'), raw)) : raw,
+        children && (stacked ? h(Fragment, null, muted('分式按符号和编号匹配，请对照原图核实。'), children)
+          : h('details', null, h('summary', null, '对照 PDF 原图'), children)))
     }
 
     function Technical({ row, children, view, math, query }) {
@@ -926,11 +1023,13 @@ window.__ModuleLoader__.load({
           }, h('span', { 'aria-hidden': true }, label)), text))
     }
 
+    const { Editor: LayoutEditor } = correction.components({ btn, icon, muted, actions, api, cropImage })
     const cards = previews.components({ btn, icon, glyph, typeset, Illustration, saveFile })
     const { Navigator } = indexView.components({ btn, icon, cards, muted })
     const { Panel: SearchPanel } = bookSearch.components({ btn, icon })
     const { Panel: PinPanel } = pins.components({ btn, icon, glyph, cards })
-    function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send, immersion }) {
+    const { Bar: AnnotationBar, Editor: AnnotationEditor, List: AnnotationList } = annotations.components({ btn, icon, tag, line, muted })
+    function ReadingPane({ doc, state, active, editAnnotation, listAnnotations, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send, immersion }) {
       const { paper, layout } = doc
       const pages = layout.pages
       const key = paper.id + ':page'
@@ -953,6 +1052,7 @@ window.__ModuleLoader__.load({
         remember(key + ':zoom', zoom)
         remember(key + ':mode', mode)
       }, [key, lang, zoom, mode])
+      const [correcting, correct] = useState(null)
       const [tools, show] = useState('')
       useLayoutEffect(() => {
         if (immersion.quiet && tools) show('')
@@ -963,7 +1063,23 @@ window.__ModuleLoader__.load({
       const [kindFilter, setKindFilter] = useState('all')
       const [quote, setQuote] = useState('')
       const [selected, select] = useState(null)
-      const [selection, selectText] = useState('')
+      const [selection, setSelection] = useState('')
+      const [range, setRange] = useState(null)
+      const [marking, mark] = useState(false)
+      function selectText(text, span = null) {
+        setSelection(text)
+        setRange(span)
+      }
+      function closeSelection() {
+        mark(false)
+        if (range) select(null)
+        selectText('')
+        const sel = document.getSelection()
+        if (sel?.anchorNode && textView.current?.contains(sel.anchorNode)) sel.removeAllRanges()
+      }
+      const byPage = useMemo(() => Map.groupBy(doc.annotations || [], a => a.page), [doc.annotations])
+      const byRow = useMemo(() => Map.groupBy((doc.annotations || []).filter(a => a.textStart != null),
+        a => a.page + '-' + a.i), [doc.annotations])
       const [detail, expand] = useState(null)
       const [linked, link] = useState(() => preference('linked', true))
       const [chapter, setChapter] = useState('')
@@ -1014,7 +1130,7 @@ window.__ModuleLoader__.load({
           }, () => cache.delete(n))
           return result
         }
-      }, [paper.id, state.session])
+      }, [paper.id, state.session, layout.edit?.revision])
 
       const all = useMemo(() => pages.flatMap(p => p.rows.map((row, i) =>
         ({ row, i, number: p.number, id: p.number + '-' + i, pair: doc.translations?.[p.number]?.[i] }))), [pages, doc.translations])
@@ -1128,7 +1244,7 @@ window.__ModuleLoader__.load({
           }
         }
         const row = pages.find(p => p.number === pos.number)?.rows[pos.i]
-        const box = row?.crop || row?.boxes?.[0]
+        const box = pos.box || row?.crop || row?.boxes?.[0]
         let offset = rect.top - root.top
         if (!top && isPdf && box) {
           offset += rect.height * box.y
@@ -1141,9 +1257,10 @@ window.__ModuleLoader__.load({
         } else if (!top && !isPdf) {
           const el = section.querySelector('[data-row="' + pos.i + '"]')
           if (el) {
+            const mark = pos.annotation && el.querySelector('.pa-mark.is-target')
             const prev = el.previousElementSibling
             const keepHeading = !gently && prev?.classList.contains('is-heading') && prev.clientHeight < root.height * .35
-            offset = (keepHeading ? prev : el).getBoundingClientRect().top - root.top
+            offset = (mark || (keepHeading ? prev : el)).getBoundingClientRect().top - root.top
           }
         }
         if (gently && offset >= -12 && offset < root.height * .78) return
@@ -1166,6 +1283,10 @@ window.__ModuleLoader__.load({
         preview.close()
         cancelAnimationFrame(scrollFrame.current)
         cancelAnimationFrame(moveFrame.current)
+        // A pending scroll event from bringing the clicked row into view
+        // must not overwrite the user's selection on the next frame.
+        const origin = from === 'text' ? textView.current : from === 'pdf' ? sheet.current : null
+        if (origin) guard.current[from] = { top: origin.scrollTop, left: origin.scrollLeft }
         if (!from) {
           nav.jump(snapshot(), { ...pos, mode: pos.mode || mode }, group)
           if (!group) reader.current?.focus({ preventScroll: true })
@@ -1181,7 +1302,7 @@ window.__ModuleLoader__.load({
           // Start the destination before the lazy observers request its neighbours.
           fetchPage(pos.number, () => cursor.current.number === pos.number).catch(() => {})
         }
-        select(top ? null : { number: pos.number, i: pos.i })
+        select(top ? null : { number: pos.number, i: pos.i, annotation: pos.annotation })
         selectText('')
         moveFrame.current = requestAnimationFrame(() => {
           if (from !== 'pdf') align(pos, 'pdf', top, false, pos.offsets)
@@ -1189,6 +1310,25 @@ window.__ModuleLoader__.load({
           remember(key + ':offsets', snapshot())
         })
       }
+      const revision = useRef(layout.edit?.revision)
+      useLayoutEffect(() => {
+        const edit = layout.edit
+        if (!edit || edit.revision === revision.current) return
+        revision.current = edit.revision
+        const adjust = pos => correction.reposition(edit, pos)
+        nav.reposition(adjust)
+        pinned.reposition(adjust, byId)
+        const changed = { number: edit.page, i: edit.index }
+        if (correcting) correct(changed)
+        const destination = correcting ? changed : adjust(cursor.current)
+        move(destination, 'layout')
+        const remapped = tree.restore([...folded].map(id => {
+          const [number, i] = id.split('-').map(Number)
+          const next = adjust({ number, i })
+          return next.number + '-' + next.i
+        }))
+        setFolded(tree.reveal(destination.number + '-' + destination.i, remapped))
+      }, [layout.edit?.revision])
       function travel(delta) {
         const pos = nav.travel(snapshot(), delta)
         if (!pos) return
@@ -1281,11 +1421,19 @@ window.__ModuleLoader__.load({
             if (wide && e.key === 'Escape') e.stopPropagation()
             return
           }
-          if (e.ctrlKey || e.metaKey || target.closest('dialog,[role=dialog],[role=menu]')) return
+          if (e.ctrlKey || e.metaKey || target.closest('dialog,[role=dialog],[role=menu]') ||
+            el.closest('.paper-atlas')?.querySelector('dialog[open]')) return
           const editing = target.isContentEditable || target.closest('input,textarea,select,[role=textbox],[role=combobox]')
           let run
           if (e.key === 'Escape' && !e.altKey && !e.shiftKey) {
-            if (!tools || el.querySelector('.pa-search') || editing && !target.closest('.pa-outline,.pa-find')) return
+            if (el.querySelector('.pa-search') || editing && !target.closest('.pa-outline,.pa-find')) return
+            if (!tools && (marking || range)) {
+              e.preventDefault()
+              e.stopPropagation()
+              closeSelection()
+              return
+            }
+            if (!tools) return
             run = () => {
               if (tools === 'search') find('')
               toggle(tools)()
@@ -1351,6 +1499,21 @@ window.__ModuleLoader__.load({
         if (!target) return
         search('')
         show('')
+        const a = target.annotation
+        if (a) {
+          closeSelection()
+          setQuote('')
+          const isPDF = a.source === 'pdf'
+          const item = byId.get(a.page + '-' + a.i)
+          if (!isPDF && item?.row.text.slice(a.start, a.end) !== a.quote) {
+            flash('正文位置已变化，请按引文在这一页核对。')
+            return locate(a.page)
+          }
+          const next = isPDF && mode === 'read' || !isPDF && mode === 'pdf' ? 'pair' : mode
+          move({ number: a.page, i: item?.i ?? 0, annotation: a.id, mode: next,
+            lang: isPDF || language === 'both' ? lang : item.row.source, box: a.boxes?.[0] })
+          return
+        }
         if (mode === 'pdf') setMode('pair')
         locate(target.number, target.quote)
       }, [target])
@@ -1360,7 +1523,7 @@ window.__ModuleLoader__.load({
         setLang(next)
         selectText('')
         if ((next === 'both' || next !== layout.language) && layout.characters && state.ai && !progress &&
-          !doc.translated && layout.characters <= 20000) translate()
+          !doc.translated && !doc.translationLog?.job?.chapter && layout.characters <= 20000) translate()
       }
       function visit(hit) {
         setHitId(hit.item.id)
@@ -1389,10 +1552,11 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!searching || detail || preview.preview) return
         const escape = e => {
-          if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !reader.current?.clientHeight ||
-            reader.current.querySelector('dialog[open]') ||
+          const panel = reader.current?.closest('.paper-atlas')
+          if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !panel || !reader.current.clientHeight ||
+            panel.querySelector('dialog[open]') ||
             !reader.current.contains(e.target) && e.target.closest?.('input,textarea,select,[contenteditable=true]') ||
-            !wide && !reader.current.contains(e.target) && !reader.current.matches(':hover')) return
+            !wide && !panel.contains(e.target) && !panel.matches(':hover')) return
           e.preventDefault()
           e.stopPropagation()
           closeSearch()
@@ -1409,7 +1573,20 @@ window.__ModuleLoader__.load({
         const first = text && range.getRangeAt(0).startContainer
         const node = first && (first.nodeType === 1 ? first : first.parentElement)?.closest('[data-row]') || item
         move({ number: +node.closest('[data-page]').dataset.page, i: +node.dataset.row }, 'text')
-        selectText(text)
+        const row = byId.get(node.closest('[data-page]').dataset.page + '-' + node.dataset.row)
+        const span = text && annotations.textRange(range.getRangeAt(0), node, row)
+        selectText(text, span || null)
+        if (marking && text && !span) flash('请选择同一段内的原文，不含排版公式，最多 2500 字。')
+      }
+      function pickWords(span, first) {
+        if (span.end - span.start > 500 || span.quote.length > 2500) {
+          selectText('')
+          return flash('一次最多选择 500 个词、2500 字。')
+        }
+        const rows = pages.find(p => p.number === span.page).rows
+        const i = history.rowAt(rows, first.y + first.h / 2, first.x, first.x + first.w)
+        move({ number: span.page, i }, 'pdf')
+        selectText(span.quote, span)
       }
       const current = selected || readingRow
       const selectedPage = pages.find(p => p.number === current.number)
@@ -1417,7 +1594,7 @@ window.__ModuleLoader__.load({
       const destination = references?.targets[current.number + '-' + current.i]
       const source = passage?.text || byId.get(destination?.caption)?.row.text || destination?.label ||
         selectedPage?.rows.find(row => row.text)?.text || ''
-      const isTranslation = selection && !source.includes(selection) && !!doc.translations?.[current.number]?.[current.i]
+      const isTranslation = !range && selection && !source.includes(selection) && !!doc.translations?.[current.number]?.[current.i]
       const excerpt = isTranslation ? source : selection || source
       const note = () => take({ title: '第 ' + current.number + ' 页摘录', page: current.number,
         body: isTranslation ? excerpt + '\n\n译文摘录　' + selection : excerpt })
@@ -1435,7 +1612,7 @@ window.__ModuleLoader__.load({
       function paragraph(p, row, i) {
         const kind = row.kind
         const matches = results?.get(p.number + '-' + i)?.parts
-        const highlights = lang => matches?.find(part => part.lang === lang)?.marks || quote
+        const highlights = lang => matches?.find(part => part.lang === lang && part.field !== 'structure')?.marks || quote
         const pair = doc.translations?.[p.number]?.[i]
         const main = pair && language !== 'both' ? language : row.source
         const query = highlights(main)
@@ -1444,6 +1621,9 @@ window.__ModuleLoader__.load({
           (selected?.number === p.number && selected.i === i ? ' is-current' : '') }
         if (Object.hasOwn(blockLabels, kind)) {
           const graphic = row.crop && paper.pdf && h(Illustration, { page: p, row, fetchPage, expand })
+          if (row.structured) return h('div', shared,
+            h(Structured, { row, math: state.math, captionQuery: query, view: () => viewPage(p, i, 'text'),
+              query: row.structured.text === row.text ? query : matches?.find(part => part.field === 'structure')?.marks || quote }, graphic))
           return h('div', shared, kind === 'figure' ? graphic :
             h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
         }
@@ -1451,20 +1631,25 @@ window.__ModuleLoader__.load({
         const second = main === 'en' ? 'zh' : 'en'
         const heading = kind === 'title' ? 'h1' : kind === 'heading' ? 'h' + ((row.level || 1) + 1) : 'p'
         const id = p.number + '-' + i
+        const original = !pair || main === row.source
+        const marks = byRow.get(id)?.filter(a => row.text.slice(a.textStart, a.textStart + a.quote.length) === a.quote)
         const foldable = tree.branches.has(id)
         if (foldable) shared.className += ' has-fold'
         return h('div', shared,
           foldable && foldButton(byId.get(id)),
-          h(heading, { lang: main }, typeset(pair?.[main] || row.text, state.math, query, links?.[main], referenceProps)),
+          h(heading, { lang: main, 'data-pa-source': original ? '' : undefined },
+            typeset(pair?.[main] || row.text, state.math, query, links?.[main], referenceProps, original && marks, selected?.annotation)),
           (language === 'both' || matches?.some(part => part.lang === second) && hitId === p.number + '-' + i &&
             selected?.number === p.number && selected.i === i) &&
             pair && pair[main] !== pair[second] &&
-            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, highlights(second), links?.[second], referenceProps)))
+            h('p', { lang: second, className: 'pa-translation', 'data-pa-source': original ? undefined : '' },
+              typeset(pair[second], state.math, highlights(second), links?.[second], referenceProps, !original && marks, selected?.annotation)))
       }
       const viewport = showPDF && h('div', { className: 'pa-paper-view', ref: sheet, tabIndex: 0, 'aria-label': 'PDF 原版',
         onScroll: () => sync('pdf') },
-        ...pages.map(p => h(PaperPage, { key: p.number, page: p, fetchPage, zoom, references, referenceProps,
-          selected: selected?.number === p.number && selected.i, read: () => setMode('read'), pick: i => viewPage(p, i, 'pdf') })))
+        ...pages.map(p => h(PaperPage, { key: p.number + '/' + (layout.edit?.revision || ''), page: p, fetchPage, zoom, references, referenceProps,
+          entries: byPage.get(p.number), target: selected?.annotation, range, pickWords: marking ? pickWords : null,
+          selected: !selected?.annotation && selected?.number === p.number && selected.i, read: () => setMode('read'), pick: i => viewPage(p, i, 'pdf') })))
       const text = showText && h('div', { className: 'pa-text-view', ref: textView, tabIndex: 0, 'aria-label': '连续正文',
         'data-face': format.face, 'data-measure': format.measure, 'data-leading': format.leading, 'data-gap': format.gap,
         onScroll: () => sync('text'), onMouseUp: capture, onKeyUp: capture },
@@ -1506,13 +1691,17 @@ window.__ModuleLoader__.load({
           ...pages.map(p => btn('第 ' + p.number + ' 页', () => { locate(p.number); show('') },
             { key: p.number, className: 'pa-toc-item' }))),
       })
-      const status = progress?.status === 'running' ?
-        h(Fragment, null, h('span', { className: 'pa-dot is-on' }), progress.partial ? '已保存对齐的译文，正在补译缺失段落…' : progress.total > 1 ?
+      const status = progress?.refreshTerms && progress.status === 'running' ?
+        h(Fragment, null, '正在更新术语相关译文…', tag('暂停', () => send({ action: 'pause-translation', paper: paper.id })))
+        : progress?.status === 'running' ?
+        h(Fragment, null, h('span', { className: 'pa-dot is-on' }), progress.chapter ? (progress.replace ? '正在重译本章…' : '正在翻译所选章节…') :
+          progress.partial ? '已保存对齐的译文，正在补译缺失段落…' : progress.total > 1 ?
           '连续翻译中 · 已完成 ' + progress.done + ' / ' + progress.total + ' 批' : '正在翻译全文…',
           tag('暂停', () => send({ action: 'pause-translation', paper: paper.id })))
+        : progress?.chapter && state.ai ? h(Fragment, null, progress.error || '章节翻译已暂停。', tag('查看章节', toggle('center')))
         : need && (!state.ai ? h(Fragment, null, '全文翻译将使用会话模型，可能产生费用。',
           tag('开启模型并翻译', async () => { if (await settings({ ai: true })) translate() }))
-          : progress?.status === 'error' ? h(Fragment, null, progress.error, tag('重试翻译', translate))
+          : progress?.status === 'error' && !progress.refreshTerms ? h(Fragment, null, progress.error, tag('重试翻译', translate))
           : progress?.status === 'paused' || doc.translations && Object.keys(doc.translations).length
             ? h(Fragment, null, '已保留完成的译文。', tag('继续翻译', translate))
             : h(Fragment, null, '约 ' + layout.characters.toLocaleString() + ' 字符，将按章节连续翻译，可能产生费用。',
@@ -1538,25 +1727,32 @@ window.__ModuleLoader__.load({
             actions(btn(h(Fragment, null, glyph('list'), h('span', { className: 'pa-extra' }, '大纲')),
               () => directory('outline'), { className: 'pa-quiet', 'aria-label': '文章大纲', title: '文章大纲', 'aria-expanded': openOutline, 'aria-pressed': openOutline && category === 'outline' }),
             icon('gallery', '图表导航', () => directory('visual'), { 'aria-pressed': openOutline && category === 'visual' }),
-            choices('伴读语言', { both: '双语', zh: '中文', en: '英文' }, showText ? language : null, setLanguage)),
+            choices('伴读语言', { both: '双语', zh: '中文', en: '英文' }, showText ? language : null, setLanguage),
+            icon('translation', '翻译管理', toggle('center'), { 'aria-haspopup': 'dialog' })),
             actions(showPDF && actions(icon('minus', '缩小原版', () => zoomTo(zoom - 15)),
               btn(zoom + '%', () => zoomTo(100), { className: 'pa-quiet', title: '适应页宽' }),
               icon('plus', '放大原版', () => zoomTo(zoom + 15))),
               btn('Aa', toggle('type'), { title: '阅读设置', 'aria-label': '阅读设置', className: 'pa-icon', 'aria-pressed': tools === 'type' }),
               icon('find', '搜索原文', toggle('search'), { 'aria-pressed': tools === 'search' })))),
+        tools === 'center' && h(center.Center, { state, send, close: () => show(''), jump, ui: { btn, icon, muted } }),
         searching && h(SearchPanel, { query: needle, change: find, scope, setScope, kind: kindFilter, setKind: setKindFilter,
           hits, current: hitIndex, translated: book.translated, visit, step: stepHit },
           actions(icon('prev', '上一处', () => stepHit(-1), { disabled: !hits.length }),
             icon('next', '下一处', () => stepHit(1), { disabled: !hits.length }), icon('close', '关闭搜索', closeSearch))),
         tools === 'type' && h(TypePanel, { format, size, change: changeType, warm, setWarm,
+          editLayout: paper.pdf && layout.geometry && (() => { preview.close(); closeSelection(); correct(current) }),
           download: paper.pdf && original, close: () => show('') }),
+        correcting && h(LayoutEditor, { doc, target: correcting, pick: correct, session: state.session, send, fetchPage,
+          running: progress?.status === 'running', close: () => correct(null) }),
         status && h('div', { className: 'pa-options pa-progress', role: 'status' }, status),
         detail && h(Detail, { detail, close: () => expand(null) }),
         h('div', { className: 'pa-stage' }, toc, h(ReaderCanvas, { viewport, text, guard, reflow }),
-          pinned.current && h(PinPanel, { api: pinned, model }),
-          preview.preview && h(cards.Preview, { api: preview, model })),
+          pinned.current && pinned.ids.every(id => byId.has(id)) && h(PinPanel, { api: pinned, model }),
+          preview.preview && preview.preview.ids.every(id => model.targets[id]) && h(cards.Preview, { api: preview, model })),
         active && help && h(ReaderKeys, { commands, enabled: singleKeys, close: () => showHelp(false),
           change: value => { remember('reader-keys', value); enableKeys(value) } }),
+        (marking || range) && h(AnnotationBar, { range, pdf: showPDF, flash, close: closeSelection,
+          edit: entry => editAnnotation(entry, closeSelection), list: () => { closeSelection(); listAnnotations() } }),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
           actions(h('div', { className: 'pa-trail' },
@@ -1573,14 +1769,18 @@ window.__ModuleLoader__.load({
           h('span', { className: 'pa-extra pa-muted pa-now' }, selection ? '已选 ' + selection.length + ' 字' :
             chapterItem ? titleOf(chapterItem) : showPDF ? '点击原文定位段落' : '选中文字后追问'),
           actions(mode === 'pair' && icon('link', '同步滚动', toggleSync, { 'aria-pressed': linked }),
+            icon('annotate', '划词批注', () => {
+              if (marking || range) closeSelection()
+              else { preview.close(); mark(true) }
+            }, { 'aria-pressed': marking || !!range, title: marking || range ? '退出划词' : '划词批注' }),
             icon('pin', '固定当前段落', () => pinned.pin(current.number + '-' + current.i), { disabled: !passage }),
             btn(h(Fragment, null, glyph('ask'), '追问'), followUp,
-              { className: 'pa-quiet', 'aria-label': '加入追问', title: '加入追问', disabled: !source }),
-            btn(h(Fragment, null, glyph('note'), '摘录'), note, { className: 'pa-quiet', 'aria-label': '摘录到笔记', title: '摘录到笔记', disabled: !source }))))
+              { className: 'pa-quiet', 'aria-label': '加入追问', title: '加入追问', disabled: !excerpt }),
+            btn(h(Fragment, null, glyph('note'), '摘录'), note, { className: 'pa-quiet', 'aria-label': '摘录到笔记', title: '摘录到笔记', disabled: !excerpt }))))
     }
 
 
-    function Paper({ doc, state, send, flash, fail, append, root, working, expanded, setExpanded, closeWide, size, setSize, warm, setWarm, change }) {
+    function Paper({ doc, state, send, flash, fail, append, root, working, expanded, setExpanded, closeWide, size, setSize, warm, setWarm, error, change }) {
       const { paper, notes, guide } = doc
       const { pages } = paper
       const [tab, setTab] = useState('source')
@@ -1590,6 +1790,7 @@ window.__ModuleLoader__.load({
       })
       const [target, locate] = useState(null)
       const [config, setConfig] = useState(false)
+      const [glossary, setGlossary] = useState(false)
       // Independent of the host's full-width popover. Only deliberate scrolling
       // of the paper dismisses temporarily revealed controls.
       const [immersion, setImmersion] = useState('')
@@ -1618,7 +1819,7 @@ window.__ModuleLoader__.load({
         }
         const onRead = e => {
           if (quiet || config || e.ctrlKey || e.metaKey || !e.target.closest?.('.pa-paper-view,.pa-text-view') ||
-            node.querySelector('dialog[open],.pa-preview,.pa-find,.pa-outline,.pa-type,.pa-reader>.pa-options:not(.pa-progress)')) return
+            node.querySelector('dialog[open],.pa-preview,.pa-find,.pa-outline,.pa-type,.pa-annotate,.pa-reader>.pa-options:not(.pa-progress)')) return
           enter()
         }
         document.addEventListener('keydown', escape, true)
@@ -1637,6 +1838,8 @@ window.__ModuleLoader__.load({
       const figures = doc.layout.pages.reduce((n, p) => n + p.rows.filter(r => r.crop).length, 0)
       const [rank, setRank] = useState(8)
       const [draft, edit] = useState(null)
+      const [annotation, setAnnotation] = useState(null)
+      const editAnnotation = (entry, done) => setAnnotation({ entry, done })
       const [removeId, remove] = useState('')
       const [includeTranscript, include] = useState(false)
       const top = useRef()
@@ -1709,6 +1912,11 @@ window.__ModuleLoader__.load({
           draft ? h(Editor, { note: draft, working, cancel: () => edit(null), save: async value => {
             if (await send({ ...value, action: 'save', paper: paper.id })) { edit(null); flash('笔记已保存。') }
           } }) : btn('＋ 新笔记', () => take()),
+          h(AnnotationList, { entries: doc.annotations, edit: editAnnotation, jump: a => {
+            locate({ number: a.page, annotation: a })
+            go('source')
+          } }),
+          !doc.annotations?.length && muted('在原版点底栏的铅笔划词，或直接选中一段正文添加批注。'),
           !notes.length && muted(state.record ? '下一轮问答完成后，讨论笔记会自动出现在这里。' : '记录已暂停，仍可手动写笔记。'),
           ...[...notes].reverse().map(n => h('div', { className: 'pa-item', key: n.id },
             line(h('span', { className: 'pa-badge' }, kinds[n.kind]), muted([n.turn != null && '对话第 ' + n.turn + ' 轮',
@@ -1724,7 +1932,7 @@ window.__ModuleLoader__.load({
             removeId === n.id && line(btn('确认删除这条笔记', () => send({ action: 'remove', paper: paper.id, id: n.id })),
               btn('取消', () => remove(''))))),
           h('div', { className: 'pa-box' }, h('strong', null, '保存副本'),
-            muted('包含导读和笔记正文，可能含问答摘录。HTML 还包含论文文字和已翻译的段落。'),
+            muted('包含导读、批注和笔记正文，可能含问答摘录。HTML 还包含论文文字和已翻译的段落。'),
             figures > 0 && tick('HTML 内嵌图表、公式和代码等原图（' + figures + ' 处）', includeFigures, withFigures),
             paper.pdf && tick('HTML 附上本次最近查看的 PDF 页图（最多 6 页）', includeImages, withImages),
             tick('附上记录的问答原文', includeTranscript, include),
@@ -1747,7 +1955,7 @@ window.__ModuleLoader__.load({
       const pause = state.record ? '暂停记录' : '继续记录'
       const toggleRecord = () => settings({ record: !state.record })
       const navigation = h('div', { className: 'pa-switch' },
-        tabs({ source: '原文', guide: '讲解', notes: '笔记 ' + notes.length }, tab, go),
+        tabs({ source: '原文', guide: '讲解', notes: '笔记 ' + (notes.length + (doc.annotations?.length || 0)) }, tab, go),
         tab === 'source' && paper.pdf ?
           choices('阅读版式', { pdf: '原版', pair: '对照', read: '正文' }, mode, setMode) :
           tab === 'source' ? tag('换一篇', change) : tag('返回原文', () => go('source')))
@@ -1762,28 +1970,40 @@ window.__ModuleLoader__.load({
             tab === 'source' && btn(h(Fragment, null, glyph('quiet'), h('span', { className: 'pa-extra' }, immersion ? '退出沉浸' : '沉浸')),
               immersion ? exit : enter, { className: 'pa-quiet pa-immerse', 'aria-pressed': !!immersion,
                 'aria-label': immersion ? '退出沉浸' : '沉浸阅读', title: immersion ? '退出沉浸 · Esc' : '沉浸阅读' }),
+            icon('terms', '术语管理', () => setGlossary(true), { 'aria-haspopup': 'dialog' }),
             icon('settings', '伴读设置', () => setConfig(!config), { 'aria-pressed': config }),
             btn(h(Fragment, null, glyph(expanded ? 'exit' : 'focus'), h('span', { className: 'pa-extra' }, expanded ? '退出' : '专注')), wide,
               { className: 'pa-quiet', 'aria-label': expanded ? '退出专注阅读' : '专注阅读', title: expanded ? '退出专注阅读' : '专注阅读' }))),
         offerPdf && !config && tab === 'source' && h('div', { className: 'pa-options' },
           muted('旧版只保存了文字，重新导入同一文件可恢复图表。'),
           actions(tag('补充原版 PDF', change), icon('close', '暂不补充', () => offer(false)))),
+        glossary && h(terms.Glossary, { state, send, working, error, close: () => setGlossary(false), jump, ui: { btn, icon, muted } }),
         config && h('div', { className: 'pa-settings' },
           h('div', { className: 'pa-bar' }, h('strong', null, 'Paper Atlas · 伴读设置'), tag('换一篇', change)),
           muted(paper.source + ' · ' + (paper.pageCount || pages.length) + ' 页'),
           !paper.pdf && (/\.pdf$/i.test(paper.source) || /^https:\/\/arxiv\.org/.test(paper.source)) &&
             muted('这是旧版提取的文字。重新导入相同 PDF 可恢复图表和版式，保留原笔记。'),
           paper.pdf && !doc.layout.geometry && muted('未取得可靠的版面坐标。可查看原版，或安装支持 TSV 的 Poppler 后重新导入。'),
+          doc.layout.structure && h(StructureStatus, { info: doc.layout.structure }),
           paper.truncated && muted('导读只使用已提取的前 10 万字符。'),
           tick('使用当前会话模型整理导读、讨论和翻译', state.ai, ai => settings({ ai })),
           muted('短文一次翻译，长文按章节连续翻译，可能产生模型费用。译文保存在本机。'),
           tick('自动记录后续问答', state.record, toggleRecord),
           tick('提到新 arXiv 论文时自动切换', state.auto, auto => settings({ auto })),
           muted('暂停记录时不自动切换。关闭侧栏后仍按此设置记录。'),
+          tick('下次导入 arXiv 时智能解析', state.smart, smart => settings({ smart })),
           state.ai && btn('重新生成导读', () => send({ action: 'analyze', paper: paper.id }), { disabled: state.busy > 0 })),
         tab !== 'source' && navigation,
         h(ReadingPane, { state, doc, send, active: tab === 'source', navigation: tab === 'source' && navigation, mode, setMode, size, setSize, warm, setWarm, wide: expanded,
-          ask, take, target, settings, fail, flash, immersion: { quiet, reveal: () => setImmersion('tools'), exit } }),
+          ask, take, target, settings, fail, flash, editAnnotation, listAnnotations: () => go('notes'),
+          immersion: { quiet, reveal: () => setImmersion('tools'), exit } }),
+        annotation && h(AnnotationEditor, { entry: annotation.entry, close: () => setAnnotation(null), save: async data => {
+          if (!await send({ ...data, action: 'annotate', paper: paper.id })) return false
+          setAnnotation(null)
+          annotation.done?.()
+          flash(data.remove ? '批注已删除。' : '批注已保存，可在「笔记」中查看。')
+          return true
+        } }),
         tab !== 'source' && h('div', { className: 'pa-essay', ref: top, style: { '--reading-size': size + 'px' } },
           h('section', null, h('h2', null, paper.title), tab === 'notes' ? notesPanel() : guidePanel())))
     }

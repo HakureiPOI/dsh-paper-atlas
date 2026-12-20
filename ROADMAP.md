@@ -1,6 +1,6 @@
 # Paper Atlas 开发路线
 
-第一批阅读功能随 0.5.0 合入 `main`，第二批随 0.6.0 合入。下表中的分支名用于追溯本地开发记录。安装时请使用默认分支或指定完整的提交 SHA。
+第一批阅读功能随 0.5.0 合入 `main`，第二批随 0.6.0 合入，第三批随 0.7.0 合入。下表中的分支名用于追溯本地开发记录。推荐通过 [DSH 插件索引](README.md#在-dsh-里安装和更新)安装和更新。
 
 | 顺序 | 功能 | 分支 | 状态 |
 | --- | --- | --- | --- |
@@ -15,7 +15,10 @@
 | 09 | 搜索面板 | `feat/search-panel` | 已验证 |
 | 10 | 章节折叠 | `feat/section-folding` | 已验证 |
 | 11 | 阅读快捷键 | `feat/reader-shortcuts` | 已验证 |
+| 12 | 翻译管理与按章重译 | `feat/translation-center` | 已验证 |
+| 13 | 论文术语管理 | `feat/glossary` | 已验证 |
+| 14 | 划词高亮与批注 | `feat/annotations` | 已验证 |
+| 15 | PDF 版面纠错 | `feat/layout-editor` | 已验证 |
+| 16 | HTML 与 LaTeX 结构匹配 | `feat/structured-source` | 已验证 |
 
-本批在临时 DSH Web 环境使用本地样稿和预设模型回复验证。运行 `npm run check` 检查语法和单元测试，运行 `npm run test:web` 检查浏览器交互。后者需要 Playwright、Chrome、DSH CLI 和 Poppler。
-
-论文解析与批注等后续功能仍在本地分支中。
+验证使用临时 DSH Web 环境、本地样稿和预设模型回复。`npm run check` 检查语法和单元测试，`npm run test:web` 和 `npm run test:web:structured` 检查浏览器交互。浏览器测试需要 Playwright、Chrome、DSH CLI 和 Poppler。

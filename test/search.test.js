@@ -13,6 +13,15 @@ const book = api.index([
   { id: '2-1', row: { text: 'rain = r + t', kind: 'equation' } },
 ])
 const search = (s, scope = 'all', kind = 'all') => api.scan(book, s, scope, kind)
+test('structured source and PDF text share a single hit with independent offsets', () => {
+  const book = api.index([{ id: '1-1', row: { source: 'en', kind: 'figure', text: '87 mm',
+    structured: { text: 'North\t120\t87 mm' } } }])
+  const results = api.scan(book, '87 mm', 'source', 'technical')
+  assert.equal(results.size, 1)
+  assert.deepEqual(Array.from(results.get('1-1').parts, p => [p.field, ...p.marks[0]]),
+    [['source', 0, 5], ['structure', 10, 15]])
+  assert.equal(api.scan(book, '87 mm', 'translation', 'all').size, 0)
+})
 test('mixed-language search keeps original and translation in a single result per row', () => {
   assert.equal(search('rain').size, 4)
   assert.equal(search('rain', 'translation').size, 1)

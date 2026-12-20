@@ -14,13 +14,16 @@ window.__ModuleLoader__.load({
       let heading = '', translated = false
       for (const item of items) {
         const { row, pair } = item
-        const kind = kinds[row.kind] || 'body'
+        const kind = row.structured?.text ? 'technical' : kinds[row.kind] || 'body'
         if (kind === 'heading') heading = row.text
         const parts = []
-        function add(text, lang, type) {
-          if (text) parts.push({ text, lang, type, key: normalize(text) })
+        function add(text, lang, type, field = type) {
+          if (text) parts.push({ text, lang, type, field, key: normalize(text) })
         }
         add(row.text, row.source, 'source')
+        if (row.structured?.text && row.structured.text !== row.text) {
+          add(row.structured.text, row.source, 'source', 'structure')
+        }
         const other = row.source === 'en' ? 'zh' : 'en'
         if (pair?.[other] && pair[other] !== row.text) {
           add(pair[other], other, 'translation')
@@ -159,9 +162,9 @@ window.__ModuleLoader__.load({
               '按 Enter 定位下一段，Shift + Enter 返回上一段。' : '可检索原文。已有译文后可一起检索。') :
               h('div', { className: 'pa-jumps' }, ...hits.slice(active * pageSize, (active + 1) * pageSize).map(({ item, heading, parts }, i) =>
                 btn(h(Fragment, null,
-                  h('small', null, '第 ' + item.number + ' 页 · ' + parts.map(p => sources[p.type]).join(' / '),
+                  h('small', null, '第 ' + item.number + ' 页 · ' + [...new Set(parts.map(p => sources[p.type]))].join(' / '),
                     h('span', null, heading)),
-                  ...parts.map(p => h('span', { key: p.type, lang: p.lang }, snippet(p)))),
+                  ...parts.map(p => h('span', { key: p.field, lang: p.lang }, snippet(p)))),
                 () => visit(hits[active * pageSize + i]), { key: item.id, 'aria-current': active * pageSize + i === current ? 'location' : undefined }))),
             pages > 1 && h('div', { className: 'pa-result-pages' },
               icon('prev', '上一组结果', () => setPage(active - 1), { disabled: !active }),

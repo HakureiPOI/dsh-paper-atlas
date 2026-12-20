@@ -334,4 +334,5 @@ module.exports = async function exercise({ page, panel, click, snapshot, request
   await action('取消固定当前项').click()
   await require('./reader-shortcuts.cjs')({ page, panel, action, snapshot, pin, cite, preview })
   assert.ok(!requests.slice(calls).includes('translate-article'))
+  await require('./annotations-smoke.cjs')({ page, panel, click, snapshot, requests })
 }

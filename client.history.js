@@ -57,7 +57,15 @@ window.__ModuleLoader__.load({
         if (pos) redraw(n => n + 1)
         return pos
       }
-      return { marks, toggle, jump, travel, canBack: !!history.back.length, canForward: !!history.forward.length }
+      function reposition(adjust) {
+        for (const stack of [history.back, history.forward]) {
+          stack.splice(0, stack.length, ...stack.map(adjust).filter(p => valid(pages, p)))
+        }
+        const next = marks.map(adjust).filter((p, i, all) => valid(pages, p) && all.findIndex(m => same(m, p)) === i)
+        remember(key + ':marks', next)
+        setMarks(next)
+      }
+      return { marks, toggle, jump, travel, reposition, canBack: !!history.back.length, canForward: !!history.forward.length }
     }
 
     // Store offsets relative to a physical page or a reflowed paragraph. This

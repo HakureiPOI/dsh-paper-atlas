@@ -8,6 +8,7 @@ import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { apply } from '../index.js'
+import { Notebook } from '../lib/notebook.js'
 
 const article = { kind: 'text', data: '样本分析\n摘要\n比较两种方法。\f实验结果\n差异为 5。', record: true }
 const owner = { principal: { kind: 'owner' } }
@@ -390,6 +391,51 @@ test('guide generation and retrying a local note use the active session and surv
 })
 
 const bilingualArticle = { kind: 'text', data: 'The sample was small.\n\n结果仍不确定。\fA second page.' }
+
+test('glossary edits are paper-local, survive restart, and never silently invalidate old translations', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const { doc } = await api('open', bilingualArticle)
+  const paper = doc.paper.id
+  const calls = translationCalls(ctx)
+  await api('settings', { ai: true })
+  await api('translate-article', { paper })
+  await setImmediate()
+  const term = { paper, en: 'sample', zh: '样本' }
+  await api('save-term', term, 400)
+  calls[0].respond(['样品很小。', 'The outcome remains uncertain.', '第二页。'])
+  await setImmediate()
+  await api('save-term', term, 403, { principal: { kind: 'guest' } })
+  await api('save-term', { ...term, paper: 'stale' }, 400)
+  await api('save-term', term)
+  reopen()
+  const saved = await api('state')
+  const [{ id, count, missing }] = saved.glossary.approved
+  assert.deepEqual([count, missing, saved.glossary.conflicts], [1, 1, 1])
+  assert.equal(calls.length, 1)
+  assert.equal(saved.doc.translations[1][0].zh, '样品很小。')
+  const refresh = { paper, refreshTerms: true }
+  await api('translate-article', refresh)
+  await setImmediate()
+  assert.equal(calls[1].input.segments.length, 1)
+  calls[1].respond([])
+  await setImmediate()
+  calls[2].respond([])
+  await setImmediate()
+  assert.deepEqual((await api('state')).doc.translations, saved.doc.translations)
+  await api('translate-article', refresh)
+  await setImmediate()
+  calls[3].respond(['⟦PA0⟧很小。'])
+  await setImmediate()
+  const updated = await api('state')
+  assert.equal(updated.glossary.conflicts, 0)
+  assert.equal(updated.doc.translations[1][0].zh, '样本很小。')
+  assert.equal(updated.doc.translated, true)
+  assert.deepEqual(updated.doc.translations[2], saved.doc.translations[2])
+  const other = await api('open', article)
+  assert.deepEqual(other.glossary.approved, [])
+  await api('remove-term', { paper, id }, 400)
+})
+
 const pairs = [
   { source: 'en', en: 'The sample was small.', zh: '样本量很小。' },
   { source: 'zh', zh: '结果仍不确定。', en: 'The outcome remains uncertain.' },
@@ -397,7 +443,7 @@ const pairs = [
 
 // Hold each response independently, including after cancellation, to simulate a
 // slow provider returning out of order without real network or model access.
-function translationCalls(ctx) {
+function translationCalls(ctx, reports = []) {
   const calls = []
   ctx.llm.prepareCall.mock.mockImplementation(async (config, signal) => ({
     config,
@@ -406,12 +452,177 @@ function translationCalls(ctx) {
       const input = JSON.parse(options.messages[0].content[0].text)
       calls.push({ input, signal, respond: resolve })
       const translations = (await promise).map((text, id) => ({ id, text }))
+      for (const usage of reports) yield { type: 'usage', usage }
       yield { type: 'text-delta', index: 0, text: JSON.stringify({ translations }) }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }))
   return calls
 }
+
+for (const mode of ['chapter', 'terminology']) {
+  test(mode + ' replacement does not publish the new text if local state cannot be written', async t => {
+    const { ctx, api, reopen } = mount(t)
+    const { doc, chapters } = await api('open', bilingualArticle)
+    const paper = doc.paper.id
+    const calls = translationCalls(ctx)
+    await api('settings', { ai: true })
+    await api('translate-article', { paper })
+    await setImmediate()
+    calls[0].respond(['样品很小。', pairs[1].en, '第二页。'])
+    await setImmediate()
+    const refreshTerms = mode === 'terminology'
+    if (refreshTerms) await api('save-term', { paper, en: 'sample', zh: '样本' })
+    const targeting = refreshTerms ? { refreshTerms } : { chapter: chapters[0].id, replace: true }
+    const before = await api('state')
+    await api('translate-article', { paper, ...targeting })
+    await setImmediate()
+    const failing = t.mock.method(Notebook.prototype, 'commit', () => { throw new Error('disk full') })
+    calls[1].respond(refreshTerms ? ['⟦PA0⟧很小。'] : ['样本很小。', pairs[1].en, '另一页。'])
+    await setImmediate()
+    failing.mock.restore()
+    const after = await api('state')
+    assert.match(after.translation.error, /保存失败.*旧译文已保留/)
+    assert.deepEqual(after.doc.translations, before.doc.translations)
+    reopen()
+    assert.deepEqual((await api('state')).doc.translations, before.doc.translations)
+  })
+}
+
+test('term refresh counts only affected passages, preserves annotations and leaves other chapters pending', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const start = await api('open', { kind: 'text', data: 'Introduction\nThe lake froze.\fResults\nThe lake melted.' })
+  const paper = start.doc.paper.id
+  const [first, last] = start.chapters
+  const calls = translationCalls(ctx, [{ inputTokens: 10, outputTokens: 4 }])
+  await api('settings', { ai: true })
+  await api('translate-article', { paper, chapter: first.id })
+  await setImmediate()
+  calls[0].respond(['引言', '湖水结冰。'])
+  await setImmediate()
+  await api('save-term', { paper, en: 'lake', zh: '湖泊' })
+  await api('translate-article', { paper, chapter: first.id, refreshTerms: true }, 400)
+  await api('translate-article', { paper, refreshTerms: true })
+  await setImmediate()
+  assert.deepEqual(calls[1].input.segments.map(s => s.text), ['The ⟦PA0⟧ froze.'])
+  const annotated = await api('annotate', { paper, page: 1, source: 'text', i: 1, start: 4, end: 8,
+    quote: 'lake', comment: '用术语表里的译法', color: 'mint' })
+  assert.equal(annotated.translation.refreshTerms, true)
+  assert.equal(annotated.doc.translations[1][1].zh, '湖水结冰。')
+  calls[1].respond(['⟦PA0⟧结冰。'])
+  await setImmediate()
+  reopen()
+  const state = await api('state')
+  assert.equal(state.doc.translations[1][1].zh, '湖泊结冰。')
+  assert.deepEqual(state.doc.annotations, annotated.doc.annotations)
+  assert.equal(state.glossary.conflicts, 0)
+  assert.equal(state.doc.translated, false)
+  assert.deepEqual(state.chapters.map(c => c.done), [2, 0])
+  const log = state.doc.translationLog
+  assert.equal(log.job.refreshTerms, true)
+  assert.deepEqual(log.recent[0].chapters, [first.id])
+  assert.deepEqual([log.calls, log.input, log.output], [2, 20, 8])
+  await api('translate-article', { paper, chapter: last.id })
+  await setImmediate()
+  assert.deepEqual(calls[2].input.segments.map(s => s.text), ['Results', 'The ⟦PA0⟧ melted.'])
+  calls[2].respond(['结果', '⟦PA0⟧融化了。'])
+  await setImmediate()
+  assert.equal((await api('state')).doc.translated, true)
+})
+
+test('translation center keeps interrupted calls when reopening the same paper', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const { doc, chapters } = await api('open', bilingualArticle)
+  const calls = translationCalls(ctx)
+  await api('settings', { ai: true })
+  await api('translate-article', { paper: doc.paper.id, chapter: chapters[0].id })
+  await setImmediate()
+  await api('open', bilingualArticle)
+  assert.ok(calls[0].signal.aborted)
+  reopen()
+  const { translationLog } = (await api('state')).doc
+  assert.equal(translationLog.calls, 1)
+  assert.equal(translationLog.job.status, 'paused')
+  assert.equal(translationLog.job.chapter, chapters[0].id)
+})
+
+test('translation center counts real calls and replaces one chapter atomically', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const start = await api('open', { kind: 'text', data: 'Introduction\nThe lake froze.\fResults\nThe ice melted.' })
+  const { id: paper } = start.doc.paper
+  const [intro, results] = start.chapters
+  assert.deepEqual(start.chapters.map(c => c.total), [2, 2])
+  const calls = translationCalls(ctx, [{ inputTokens: 8, outputTokens: 0 }, { inputTokens: 8, outputTokens: 4 }])
+  await api('settings', { ai: true })
+  await api('translate-article', { paper, chapter: 'indefinite' }, 400)
+  await api('translate-article', { paper, replace: true }, 400)
+  const request = { paper, chapter: results.id }
+  await api('translate-article', request)
+  await setImmediate()
+  assert.deepEqual(calls[0].input.segments.map(s => s.text), ['Results', 'The ice melted.'])
+  calls[0].respond(['结果', '冰融化了。'])
+  await setImmediate()
+  const partial = await api('state')
+  assert.deepEqual(partial.chapters.map(c => c.done), [0, 2])
+  assert.equal(partial.doc.translated, false)
+  assert.equal(partial.doc.translationLog.input, 8)
+  assert.equal(partial.doc.translationLog.reported, 1)
+  await api('translate-article', { paper })
+  await setImmediate()
+  assert.deepEqual(calls[1].input.segments.map(s => s.text), ['Introduction', 'The lake froze.'])
+  calls[1].respond(['引言', '湖水结冰了。'])
+  await setImmediate()
+  const before = await api('state')
+  assert.equal(before.doc.translated, true)
+  const replace = { ...request, replace: true }
+  await api('translate-article', replace)
+  await api('translate-article', { paper, chapter: intro.id }, 400)
+  await setImmediate()
+  calls[2].respond(['新结果'])
+  await setImmediate()
+  assert.deepEqual((await api('state')).doc.translations, before.doc.translations)
+  calls[3].respond([])
+  await setImmediate()
+  reopen()
+  const failed = await api('state')
+  assert.deepEqual(failed.doc.translations, before.doc.translations)
+  const log = failed.doc.translationLog
+  assert.equal(log.job.status, 'error')
+  assert.match(log.job.error, /旧译文已保留/)
+  assert.deepEqual([log.calls, log.repairs, log.input, log.output], [4, 1, 32, 16])
+  await api('translate-article', replace)
+  await setImmediate()
+  calls[4].respond(['实验结果', '冰层融化。'])
+  await setImmediate()
+  const final = await api('state')
+  assert.deepEqual(final.doc.translations[1], before.doc.translations[1])
+  assert.equal(final.doc.translations[2][1].zh, '冰层融化。')
+  assert.equal(final.doc.translationLog.job.status, 'done')
+})
+
+test('translation center distinguishes missing usage from zero, and interrupted replacement from completion', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const { doc, chapters } = await api('open', bilingualArticle)
+  const paper = doc.paper.id
+  const calls = translationCalls(ctx)
+  await api('settings', { ai: true })
+  await api('translate-article', { paper })
+  await setImmediate()
+  calls[0].respond([pairs[0].zh, pairs[1].en, '第二页。'])
+  await setImmediate()
+  await api('translate-article', { paper, chapter: chapters[0].id, replace: true })
+  await setImmediate()
+  await api('pause-translation', { paper })
+  calls[1].respond(['不会被应用。'])
+  await setImmediate()
+  reopen()
+  const final = (await api('state')).doc
+  assert.deepEqual(final.translations[1], pairs)
+  assert.equal(final.translationLog.job.status, 'paused')
+  assert.equal(final.translationLog.calls, 2)
+  assert.equal(final.translationLog.reported, 0)
+  assert.equal(final.translationLog.recent[0].input, undefined)
+})
 
 test('page and translate check ownership, active paper, page number and AI setting before dispatch', async t => {
   const { ctx, api } = mount(t)

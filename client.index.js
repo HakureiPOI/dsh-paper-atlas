@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
         const q = query.trim().toLowerCase()
         const rows = !items || !q ? items : items.filter(item => {
           const caption = cards.copyOf(item, model)
-          return [model.targets[item.id].label, item.row.text, caption.row.text, caption.pair?.zh, caption.pair?.en]
+          return [model.targets[item.id].label, item.row.text, item.row.structured?.text, caption.row.text, caption.pair?.zh, caption.pair?.en]
             .some(s => s?.toLowerCase().includes(q))
         })
         useLayoutEffect(() => {

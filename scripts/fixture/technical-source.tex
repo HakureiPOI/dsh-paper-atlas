@@ -1,0 +1,45 @@
+% Paper Atlas teaching sample. Selected structures from technical.pdf.
+\documentclass{article}
+\usepackage{amsmath,algorithm,algpseudocode}
+\title{A small language for observing rainfall}
+\begin{document}
+\maketitle
+\section{Comparing daily records}
+\begin{equation}
+  \mu_n=\frac{\sum_{i=1}^n w_i x_i}{\sum_{i=1}^n w_i}\quad w_i\geq 0
+  \tag{1}\label{eq:mean}
+\end{equation}
+\begin{algorithm}
+\caption{Weighted mean of rainfall readings}
+\begin{algorithmic}[1]
+\Require readings $X$, weights $W$
+\Ensure weighted mean
+\State $sum \gets 0$, $total \gets 0$
+\For{each $(x,w)$ in $(X,W)$}
+  \If{$w>0$}
+    \State $sum \gets sum+w \cdot x$
+    \State $total \gets total+w$
+  \EndIf
+\EndFor
+\State \Return $sum / total$
+\end{algorithmic}
+\end{algorithm}
+\section{A grammar for observations}
+\subsection*{Seasonal patterns and missing values}
+\section{Acceptance rules}
+\begin{equation}
+  \forall x\in X:x\geq 0 \land \exists w\in W:w>0
+  \tag{2}
+\end{equation}
+\begin{table}[h]
+\caption{Summary of recorded values.}
+\begin{tabular}{lrr}
+\hline
+Station & Count & Maximum \\
+North & 120 & 87 mm \\
+South & 116 & 63 mm \\
+\hline
+\end{tabular}
+\end{table}
+\subsection*{Concluding remarks}
+\end{document}

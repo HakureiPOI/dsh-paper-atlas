@@ -44,7 +44,17 @@ window.__ModuleLoader__.load({
         list(next)
         choose(next[Math.min(ids.indexOf(current), next.length - 1)] || null)
       }
-      return { pin, current, ids, choose, collapsed, side, remove,
+      function reposition(adjust, byId) {
+        if (!current) return
+        const update = id => {
+          const [number, i] = id.split('-').map(Number)
+          return number + '-' + adjust({ number, i }).i
+        }
+        const next = [...new Set(ids.map(update))].filter(id => byId.has(id))
+        list(next)
+        choose(next.includes(update(current)) ? update(current) : next[0] || null)
+      }
+      return { pin, current, ids, choose, collapsed, side, remove, reposition,
         toggleDock() { preserve(); dock(!docked) },
         toggleFold() { if (docked) preserve(); fold(!collapsed) },
       }

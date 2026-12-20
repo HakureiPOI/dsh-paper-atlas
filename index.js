@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { editLayout } from './lib/layout-editor.js'
 import { Notebook } from './lib/notebook.js'
 import { renderMarkdown, renderHtml } from './lib/export.js'
 import { observeTurns } from './lib/turns.js'
@@ -7,13 +8,15 @@ import { observeTurns } from './lib/turns.js'
 export const name = 'dsh-paper-atlas'
 export const inject = ['sessions', 'webServer', 'agents', 'llm']
 
-const limit = 28 * 1024 * 1024
+// Allow a 20 MiB PDF and a 2 MiB companion in one base64-encoded JSON body.
+const limit = 30 * 1024 * 1024
+const uploadError = '文件过大。PDF 最大 20 MiB，补充源文件最大 2 MiB。'
 async function body(req) {
   const chunks = []
   let bytes = 0
   for await (const chunk of req) {
     bytes += chunk.length
-    if (bytes > limit) throw new Error('文件过大，请上传不超过 20 MiB 的 PDF。')
+    if (bytes > limit) throw new Error(uploadError)
     chunks.push(chunk)
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
@@ -56,7 +59,7 @@ export function apply(ctx) {
     if (peer?.principal?.kind !== 'owner') return send(403, { error: '仅限本机工作区所有者使用。' })
     if (req.method !== 'POST') return send(405, { error: '请使用 POST。' })
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(415, { error: '需要 JSON。' })
-    if (Number(req.headers['content-length']) > limit) return send(413, { error: 'PDF 不能超过 20 MiB。' })
+    if (Number(req.headers['content-length']) > limit) return send(413, { error: uploadError })
     try {
       const input = await body(req)
       const id = input?.session
@@ -65,7 +68,10 @@ export function apply(ctx) {
       }
       const book = get(id)
       if (input.action === 'state' && !input.summary) await book.indexArticle()
+      else if (input.action === 'annotate') await book.annotate(input)
       else if (input.action === 'open') await book.open(input)
+      else if (input.action === 'layout-preview') return send(200, await editLayout(book, input))
+      else if (input.action === 'layout-edit') await editLayout(book, input)
       else if (input.action === 'translate-article') {
         await book.indexArticle()
         book.reading.startArticle(input)
