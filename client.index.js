@@ -18,11 +18,59 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-entry .pa-ref-actions button{padding-inline:5px;min-width:24px}
     .paper-atlas .pa-entry .pa-ref-actions .pa-main{background:var(--touch);color:var(--teal);border:none}
     .paper-atlas .pa-entry .pa-ref-actions .pa-main:hover{background:var(--teal);color:var(--base)}
+    .paper-atlas .pa-fold-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin:7px 0 -4px}
+    .paper-atlas .pa-toc-row{display:flex;align-items:baseline;gap:2px}
+    .paper-atlas .pa-toc-row button.pa-toc-item{flex:1;min-width:0;padding-left:5px;gap:5px}
+    .paper-atlas .pa-toc-row .pa-toc-item:first-child{margin-left:26px}
+    .paper-atlas .pa-toc-row .pa-fold{align-self:flex-start;margin-top:3px}
+    .paper-atlas .pa-para.has-fold{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:5px}
+    .paper-atlas .pa-para.has-fold .pa-translation{grid-column:2}
+    .paper-atlas .pa-para.has-fold .pa-fold{align-self:start;margin-top:.13em}
+    .paper-atlas .pa-para.has-fold.level-3 .pa-fold{margin-top:0}
+    .paper-atlas button.pa-fold{width:24px;min-width:24px;min-height:25px;padding:3px}
+    .paper-atlas .pa-fold[aria-expanded=true] svg{transform:rotate(90deg)}
+    .paper-atlas .pa-fold[aria-expanded=false]{background:var(--touch);color:var(--teal)}
     `
     const titles = { outline: '大纲', visual: '图表', math: '公式', algorithm: '算法', marks: '书签' }
     const groups = { figure: 'visual', table: 'visual', equation: 'math', formal: 'math', code: 'algorithm', algorithm: 'algorithm' }
+    // Use original page/row IDs throughout. A section can span columns, pages
+    // (even pages with no extracted rows) and several translated batches.
+    function sectionTree(pages) {
+      const parents = new Map(), branches = new Set(), subsections = new Set()
+      let path = [], count = 0
+      for (const page of pages) {
+        for (let i = 0; i < Math.max(page.rows.length, 1); i++) {
+          const row = page.rows[i], id = page.number + '-' + i
+          const heading = row?.kind === 'heading', level = row?.level || 1
+          if (row?.kind === 'title') path = []
+          if (heading) path = path.filter(parent => parent.level < level)
+          if (path.length) {
+            parents.set(id, path)
+            const owner = path.at(-1)
+            branches.add(owner.id)
+            if (owner.level > 1) subsections.add(owner.id)
+          }
+          if (heading) {
+            count++
+            path = [...path, { id, level, number: page.number, i }]
+          }
+        }
+      }
+      return {
+        count, branches, subsections,
+        restore(ids) { return new Set(Array.isArray(ids) ? ids.filter(id => branches.has(id)) : []) },
+        cover(id, folded) { return folded.size ? parents.get(id)?.find(p => folded.has(p.id)) : undefined },
+        reveal(id, folded) {
+          if (!folded.has(id) && !this.cover(id, folded)) return folded
+          const next = new Set(folded)
+          for (const parent of parents.get(id) || []) next.delete(parent.id)
+          next.delete(id)
+          return next
+        },
+      }
+    }
     function components({ btn, icon, cards, muted }) {
-      function Navigator({ rail, model, outline, marks, category, choose, counts, close }) {
+      function Navigator({ rail, model, outline, marks, category, choose, counts, close, folding }) {
         const [query, search] = useState('')
         const lists = useMemo(() => {
           const result = { visual: [], math: [], algorithm: [] }
@@ -50,6 +98,12 @@ window.__ModuleLoader__.load({
               ...Object.entries(titles).map(([key, text]) => btn(h(Fragment, null, text,
                 h('small', null, lists[key]?.length ?? counts[key])), () => { search(''); choose(key) },
                 { key, 'aria-label': text, 'aria-pressed': key === category }))),
+            category === 'outline' && folding.tree.branches.size > 0 && h('div', { className: 'pa-fold-tools' },
+              btn('全部折叠', () => folding.set(folding.tree.branches), { className: 'pa-quiet',
+                disabled: folding.ids.size === folding.tree.branches.size }),
+              folding.tree.subsections.size > 0 && btn('折叠小节', () => folding.set(folding.tree.subsections),
+                { className: 'pa-quiet', title: '展开一级章节，收起二、三级小节' }),
+              btn('全部展开', () => folding.set(new Set()), { className: 'pa-quiet', disabled: !folding.ids.size })),
             items && h('input', { type: 'search', value: query, maxLength: 200, onChange: e => search(e.target.value),
               'aria-label': '筛选条目', placeholder: '按编号、图注或内容筛选' })),
           category === 'marks' ? marks : category === 'outline' ? outline :
@@ -61,6 +115,6 @@ window.__ModuleLoader__.load({
       }
       return { Navigator }
     }
-    return { styles, components }
+    return { styles, components, sectionTree }
   },
 })

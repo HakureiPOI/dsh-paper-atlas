@@ -31,6 +31,13 @@ window.__ModuleLoader__.load({
       const timer = useRef(), panel = useRef()
       const cancel = () => clearTimeout(timer.current)
       const close = () => { cancel(); set(null) }
+      function onScroll(view) {
+        cancel()
+        // Focusing an off-screen citation scrolls it into view synchronously,
+        // but the scroll event can arrive after Enter opened the preview.
+        set(p => p?.sticky && view.contains(p.anchor) &&
+          view.scrollTop === p.top && view.scrollLeft === p.left ? p : null)
+      }
       const leave = () => {
         cancel()
         timer.current = setTimeout(() => set(p => p?.sticky ? p : null), 300)
@@ -64,8 +71,10 @@ window.__ModuleLoader__.load({
         const ids = link.targets
         function open(anchor, sticky) {
           cancel()
-          if (sticky) set({ anchor, ids, index: 0, sticky })
-          else timer.current = setTimeout(() => {
+          if (sticky) {
+            const view = anchor.closest('.pa-text-view,.pa-paper-view')
+            set({ anchor, ids, index: 0, sticky, top: view?.scrollTop, left: view?.scrollLeft })
+          } else timer.current = setTimeout(() => {
             if (anchor.isConnected && anchor.matches(':hover')) set(p => p?.sticky ? p : { anchor, ids, index: 0 })
           }, 230)
         }
@@ -82,7 +91,7 @@ window.__ModuleLoader__.load({
           },
         }
       }
-      return { preview, props, panel, cancel, close, leave, choose }
+      return { preview, props, panel, cancel, close, onScroll, leave, choose }
     }
 
     // The page raster is shared with the PDF view. Only the selected crop

@@ -1,8 +1,9 @@
 // DSH loads client bundles as named factories. Use the host's React instance.
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
-  deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js'],
+  deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js', './client.search.js'],
   factory(require) {
+    const bookSearch = require('./client.search.js')
     const pins = require('./client.pin.js')
     const indexView = require('./client.index.js')
     const previews = require('./client.preview.js')
@@ -25,6 +26,7 @@ window.__ModuleLoader__.load({
     ${previews.styles}
     ${indexView.styles}
     ${pins.styles}
+    ${bookSearch.styles}
     .paper-atlas{--ink:light-dark(#1b2c2b,#e6efed);--sub:light-dark(#5b706c,#a7bcb7);--edge:light-dark(#dfe7e4,#364744);--pad:light-dark(#f4f7f6,#253330);--teal:light-dark(#056958,#89dec5);--touch:light-dark(#e2f4ed,#1f423a);--base:light-dark(#fff,#191f21);
       color:var(--ink);background:var(--base);box-sizing:border-box;width:100%;height:100%;min-width:0;overflow:auto;overflow-wrap:anywhere;
       font:14px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px clamp(12px,4%,26px) 42px;text-align:left;scrollbar-width:thin}
@@ -82,6 +84,12 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-head,.paper-atlas .pa-switch,.paper-atlas .pa-controls,.paper-atlas .pa-pager,.paper-atlas .pa-options,.paper-atlas .pa-find,.paper-atlas .pa-actions,.paper-atlas .pa-cluster{display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:0}
     .paper-atlas .pa-head,.paper-atlas .pa-switch,.paper-atlas .pa-controls,.paper-atlas .pa-pager,.paper-atlas .pa-options,.paper-atlas .pa-find{padding:6px 15px;justify-content:space-between}
     .paper-atlas .pa-head{padding-top:10px;padding-bottom:3px;gap:9px}
+    .paper-atlas .pa-head.is-quiet,.paper-atlas .pa-head.is-quiet~.pa-reader>:is(.pa-toolbar,.pa-pager){display:none}
+    .paper-atlas .pa-head.is-quiet~.pa-options{display:none}
+    .paper-atlas .pa-locator{display:flex;flex-shrink:0;align-items:center;gap:10px;padding:3px clamp(8px,2cqi,26px);background:var(--base);border-bottom:1px solid var(--edge);color:var(--sub);font-size:12px}
+    .paper-atlas .pa-locator .pa-now{font:500 14px/1.45 var(--prose);text-align:left;padding:0}
+    .paper-atlas .pa-locator .pa-folio{white-space:nowrap}
+    .paper-atlas .pa-locator .pa-quiet{color:var(--teal);padding:3px 6px}
     .paper-atlas .pa-symbol{display:flex;align-items:center;justify-content:center;color:var(--teal);flex-shrink:0}
     .paper-atlas .pa-doc-title{flex:1;font:600 15px/1.5 var(--prose);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .paper-atlas .pa-icon,.paper-atlas .pa-quiet{display:inline-flex;align-items:center;justify-content:center;padding:5px 6px;gap:5px;background:transparent;color:var(--sub);border:0;border-radius:6px;flex-shrink:0;line-height:1.45;min-height:29px;font-size:12px;white-space:nowrap}
@@ -109,8 +117,16 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-settings .pa-muted{margin:0 0 8px 22px}
     .paper-atlas.pa-ready>.pa-notice{margin:6px 12px;flex-shrink:0}
     .paper-atlas .pa-reader{min-height:0;display:flex;flex:1;flex-direction:column;--reading-size:18px}
-    .paper-atlas .pa-canvas{display:grid;min-height:0;flex:1;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-    .paper-atlas .pa-canvas.is-pair{grid-template-rows:minmax(0,41fr) minmax(0,59fr)}
+    .paper-atlas .pa-canvas{display:flex;min-height:0;flex:1;container-type:inline-size}
+    .paper-atlas .pa-panes{display:grid;min-width:0;min-height:0;flex:1;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);--grip:10px}
+    .paper-atlas .pa-panes.is-pair{grid-template-rows:calc((100% - var(--grip)) * var(--rows)) var(--grip) minmax(0,1fr)}
+    .paper-atlas .pa-divider{position:relative;z-index:1;display:grid;place-items:center;background:var(--pad);cursor:row-resize;user-select:none;touch-action:none;outline-offset:-2px}
+    .paper-atlas .pa-divider:before{content:"";width:36px;height:3px;border-radius:4px;background:var(--sub);opacity:.58}
+    .paper-atlas .pa-divider:is(:hover,:focus-visible,:active){background:var(--touch);outline-color:var(--teal)}
+    .paper-atlas .pa-divider:is(:hover,:focus-visible,:active):before{background:var(--teal);opacity:1}
+    .paper-atlas .pa-divider span{display:none;position:absolute;white-space:nowrap;pointer-events:none;padding:3px 10px;border-radius:6px;color:var(--base);background:var(--teal);font:12px/1.5 system-ui;font-variant-numeric:tabular-nums}
+    .paper-atlas .pa-divider:is(:active,:focus-visible) span{display:block}
+    @media (pointer:coarse){.paper-atlas .pa-panes{--grip:24px}}
     .paper-atlas .pa-paper-view{min-width:0;overflow:auto;position:relative;background:light-dark(#e9edec,#101413);overscroll-behavior:contain;scrollbar-width:thin}
     .paper-atlas .pa-leaf{position:relative;margin:0 auto;background:white;box-shadow:0 1px 9px #081b1918}
     .paper-atlas .pa-leaf img{display:block;margin:0;width:100%;height:auto;user-select:none;max-width:none}
@@ -129,6 +145,15 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-para p{font:inherit;margin:0;white-space:pre-line;overflow-wrap:anywhere;user-select:text}
     .paper-atlas .pa-para p[lang=en]{line-height:1.73;font-size:1.055em;hyphens:auto}
     .paper-atlas .pa-para p[lang=zh]{letter-spacing:.017em;line-height:1.95}
+    .paper-atlas .pa-text-view[data-face=sans] .pa-reading{--prose:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+    .paper-atlas .pa-text-view[data-measure=narrow] .pa-reading{max-width:min(34em,90%)}
+    .paper-atlas .pa-text-view[data-measure=full] .pa-reading{max-width:none}
+    .paper-atlas .pa-text-view[data-leading=tight] .is-body p[lang=en]{line-height:1.48}
+    .paper-atlas .pa-text-view[data-leading=tight] .is-body p[lang=zh]{line-height:1.65}
+    .paper-atlas .pa-text-view[data-leading=loose] .is-body p[lang=en]{line-height:2}
+    .paper-atlas .pa-text-view[data-leading=loose] .is-body p[lang=zh]{line-height:2.25}
+    .paper-atlas .pa-text-view[data-gap=small] .is-body{margin-bottom:.2em}
+    .paper-atlas .pa-text-view[data-gap=large] .is-body{margin-bottom:1.2em}
     .paper-atlas .pa-para p.pa-translation{margin-top:.45em;color:light-dark(#275d53,#b3d9cb);padding-left:.84em;border-left:2px solid light-dark(#c1d9d0,#467365)}
     .paper-atlas .pa-para.is-heading{font-size:1.15em;font-weight:650;line-height:1.45;margin-top:.35em;margin-bottom:.35em}
     .paper-atlas .pa-para.is-heading p.pa-translation{font-size:.9em;font-weight:500}
@@ -145,6 +170,17 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-info{padding:35px 24px;text-align:center;font:14px/1.75 system-ui,sans-serif;color:var(--sub)}
     .paper-atlas .pa-page-progress{height:2px;flex-shrink:0;background:var(--pad)}
     .paper-atlas .pa-page-progress span{display:block;background:var(--teal);height:100%;transition:width .16s}
+    .paper-atlas dialog.pa-keys{width:min(414px,calc(100vw - 24px));max-height:88dvh;overflow:auto;overscroll-behavior:contain;padding:0;margin:auto;color:var(--ink);background:var(--base);border:1px solid var(--edge);border-radius:13px;box-shadow:0 16px 55px #051c2240}
+    .paper-atlas .pa-keys::backdrop{background:#08161570}
+    .paper-atlas .pa-keys .pa-bar{position:sticky;top:0;padding:10px 14px 10px 20px;background:var(--base);border-bottom:1px solid var(--edge)}
+    .paper-atlas .pa-keys .pa-bar strong{display:flex;align-items:center;gap:9px;color:var(--teal);font-size:16px}
+    .paper-atlas .pa-keys section{padding:12px 20px 16px}
+    .paper-atlas .pa-keys dl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 10px;font-size:13px;margin:12px 0 0}
+    .paper-atlas .pa-keys dl+dl{padding-top:12px;border-top:1px solid var(--edge)}
+    .paper-atlas .pa-keys dl[aria-disabled=true]{color:var(--sub);opacity:.75}
+    .paper-atlas .pa-keys :is(dt,dd){margin:0;padding:0}
+    .paper-atlas .pa-keys dd{display:flex;justify-content:flex-end;gap:4px}
+    .paper-atlas .pa-keys kbd{min-width:25px;text-align:center;background:var(--pad);border:1px solid var(--edge);border-bottom-width:2px;border-radius:5px;padding:2px 6px;font:600 12px/1.4 system-ui}
     .paper-atlas .pa-essay{overflow:auto;min-height:0;flex:1;padding:20px clamp(16px,4%,40px) 50px;background:var(--sheet)}
     .paper-atlas .pa-essay>section{max-width:700px;margin:auto;user-select:text;line-height:1.8}
     .paper-atlas .pa-essay h2{font-size:clamp(21px,4.6cqi,29px);line-height:1.4;margin-top:0}
@@ -156,9 +192,31 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-essay .pa-lead{margin:20px 0 26px}
     .paper-atlas .pa-lead strong{color:var(--teal);font-size:13px}
     .paper-atlas .pa-level{font-size:12px;color:var(--sub);min-width:32px;text-align:center;font-variant-numeric:tabular-nums}
+    .paper-atlas .pa-type{flex-shrink:0;max-height:min(36%,250px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-bottom:1px solid var(--edge);padding:7px 14px 12px}
+    .paper-atlas .pa-type>div{max-width:1260px;margin:auto}
+    .paper-atlas .pa-type .pa-bar{gap:3px;font-size:13px;margin-bottom:7px}
+    .paper-atlas .pa-type-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 22px}
+    .paper-atlas .pa-type-field{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:12px;min-width:0;white-space:nowrap}
+    .paper-atlas .pa-type-field .pa-cluster{flex:1}
+    .paper-atlas .pa-type .pa-type-field .pa-cluster button{flex:1;text-align:center;padding:5px 1px;font-size:12px}
+    .paper-atlas .pa-type-field .pa-actions{flex:1;justify-content:space-between;background:var(--pad);padding:1px 4px;border-radius:8px}
+    .paper-atlas .pa-type-field .pa-level{color:var(--ink);text-align:center}
+    @container (min-width:1160px){
+      .paper-atlas .pa-type-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+    }
+    @container (max-width:560px){
+      .paper-atlas .pa-type{padding:5px 10px 9px}
+      .paper-atlas .pa-type-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px}
+      .paper-atlas .pa-type-field{gap:4px}
+    }
+    @container (max-width:299px){
+      .paper-atlas .pa-type-grid{grid-template-columns:1fr}
+    }
     .paper-atlas.pa-warm{--base:light-dark(#fbf5e9,#26221c);--sheet:light-dark(#faf2e1,#211f1b);--ink:light-dark(#382f28,#f4e8d5);--edge:light-dark(#dfd5c3,#514435);--pad:light-dark(#eee6d6,#382f26)}
     @container (min-width:850px){
-      .paper-atlas .pa-canvas.is-pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+      .paper-atlas .pa-panes.is-pair{grid-template-columns:calc((100% - var(--grip)) * var(--columns)) var(--grip) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+      .paper-atlas .pa-divider{cursor:col-resize}
+      .paper-atlas .pa-divider:before{width:3px;height:36px}
       .paper-atlas .pa-leaf{max-width:calc(1100px * var(--zoom,1))}
       .paper-atlas .pa-head,.paper-atlas .pa-switch,.paper-atlas .pa-controls,.paper-atlas .pa-pager{padding-inline:28px}
       .paper-atlas .pa-head{padding-block:11px 6px}
@@ -402,8 +460,11 @@ window.__ModuleLoader__.load({
       useEffect(() => () => clearTimeout(timer.current), [])
       const doc = state?.doc
       const [expanded, setExpanded] = useState(false)
-      const [size, setSize] = useState(() => preference('size', 18))
-      const [warm, setWarm] = useState(() => preference('warm', false))
+      const [size, setSize] = useState(() => {
+        const saved = preference('size', 18)
+        return Number.isFinite(saved) ? Math.max(14, Math.min(28, Math.round(saved))) : 18
+      })
+      const [warm, setWarm] = useState(() => preference('warm', false) === true)
       useEffect(() => { remember('size', size); remember('warm', warm) }, [size, warm])
       function closeWide() {
         const node = root.current
@@ -416,7 +477,9 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!expanded) return
         const escape = e => {
+          if (root.current?.querySelector('.pa-search')) return
           if (e.key !== 'Escape' || root.current?.querySelector('dialog[open],.pa-preview')) return
+          if (root.current?.querySelector('.pa-head.is-immersive')) return
           e.preventDefault()
           e.stopPropagation()
           closeWide()
@@ -505,12 +568,15 @@ window.__ModuleLoader__.load({
       dock: 'M3 4h18v16H3zM13 4v16m3-12h2m-2 4h2',
       float: 'M3 7V4h18v16h-3M3 11h11v9H3z',
       resize: 'M13 20l7-7M7 20L20 7',
+      keyboard: 'M2 5h20v14H2zM5 9h.2M9.5 9h.2M14 9h.2M18.5 9h.2M5 12h.2M9.5 12h.2M14 12h.2M18.5 12h.2M8 15h8',
       copy: 'M8 8h12v13H8zM15 5V3H3v13h2',
       list: 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
       link: 'M10 14l4-4m-7 1-2 2a4 4 0 0 0 6 6l2-2m-2-10 2-2a4 4 0 0 1 6 6l-2 2',
       prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
       focus: 'M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4',
       exit: 'M4 8h4V4m12 4h-4V4M8 20v-4H4m12 4v-4h4',
+      quiet: 'M3 4h18M3 20h18M7 9h10M7 12h10M7 15h6',
+      chrome: 'M3 4h18v16H3zM3 9h18M3 15h18',
       settings: 'M3 7h5m4 0h9M3 17h9m4 0h5M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
       find: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
       note: 'M5 4h11l3 3v13H5zM8 10h7m-7 4h5',
@@ -521,6 +587,24 @@ window.__ModuleLoader__.load({
     const icon = (name, title, onClick, extra = {}) => btn(glyph(name), onClick,
       { className: 'pa-icon', title, 'aria-label': title, ...extra })
     const actions = (...children) => h('div', { className: 'pa-actions' }, ...children)
+
+    function ReaderKeys({ commands, enabled, change, close }) {
+      const ref = useRef()
+      useLayoutEffect(() => { ref.current.showModal() }, [])
+      const row = (name, ...keys) => h(Fragment, { key: name }, h('dt', null, name),
+        h('dd', null, ...keys.map(key => h('kbd', { key }, key))))
+      return h('dialog', { ref, className: 'pa-keys', 'aria-label': '阅读快捷键', onClose: close,
+        onClick: e => { if (e.target === ref.current) ref.current.close() } },
+        h('div', { className: 'pa-bar' }, h('strong', null, glyph('keyboard'), '阅读快捷键'),
+          icon('close', '关闭快捷键说明', () => ref.current.close())),
+        h('section', null,
+          tick('启用单键快捷键', enabled, change),
+          muted('在原文区内聚焦，或进入专注阅读后使用。输入文字时暂停。'),
+          h('dl', { 'aria-disabled': !enabled },
+            ...Object.entries(commands).map(([key, [name]]) => row(name, key.toUpperCase()))),
+          h('dl', null, row('原文翻页', '←', '→'), row('阅读历史', 'Alt', '← / →'), row('逐层关闭', 'Esc'))))
+    }
+
     const choices = (name, labels, active, pick) => h('div', { className: 'pa-cluster', role: 'group', 'aria-label': name },
       ...Object.entries(labels).map(([key, label]) => btn(label, () => pick(key), { key, 'aria-pressed': key === active })))
     const condensed = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -530,6 +614,37 @@ window.__ModuleLoader__.load({
     function remember(key, value) {
       try { localStorage.setItem('paper-atlas:' + key, JSON.stringify(value)) } catch {}
     }
+    const typeOptions = {
+      face: { serif: '衬线', sans: '无衬线' },
+      leading: { tight: '紧凑', normal: '标准', loose: '舒展' },
+      gap: { small: '小', normal: '中', large: '大' },
+      measure: { narrow: '窄', normal: '适中', full: '满栏' },
+    }
+    const defaultType = { face: 'serif', leading: 'normal', gap: 'normal', measure: 'normal' }
+    function readType() {
+      const saved = preference('typography', {}) || {}
+      const result = { ...defaultType }
+      for (const key of Object.keys(typeOptions)) {
+        if (typeof saved[key] === 'string' && Object.hasOwn(typeOptions[key], saved[key])) result[key] = saved[key]
+      }
+      return result
+    }
+    function TypePanel({ format, size, change, warm, setWarm, download, close }) {
+      const field = (label, control) => h('div', { className: 'pa-type-field' }, label, control)
+      const option = (label, key) => field(label, choices(label, typeOptions[key], format[key],
+        value => change({ ...format, [key]: value }, size)))
+      return h('section', { className: 'pa-type', 'aria-label': '阅读设置' },
+        h('div', { className: 'pa-bar' }, h('strong', null, '正文排版'),
+          actions(download && btn('下载原 PDF', download, { className: 'pa-quiet' }),
+            btn('重置排版', () => change(defaultType, 18), { className: 'pa-quiet', title: '恢复默认字号与排版，保留背景' }),
+            icon('close', '关闭阅读设置', close))),
+        h('div', { className: 'pa-type-grid' },
+          field('字号', actions(icon('minus', '缩小字号', () => change(format, size - 1), { disabled: size <= 14 }),
+            h('span', { className: 'pa-level' }, size + 'px'),
+            icon('plus', '放大字号', () => change(format, size + 1), { disabled: size >= 28 }))),
+          option('字体', 'face'), option('行距', 'leading'), option('段距', 'gap'), option('行宽', 'measure'),
+          field('背景', choices('背景', { normal: '默认', warm: '暖纸' }, warm ? 'warm' : 'normal', v => setWarm(v === 'warm')))))
+    }
     function saveFile(blob, filename) {
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
@@ -537,7 +652,8 @@ window.__ModuleLoader__.load({
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 30000)
     }
-    function highlighted(text, query) {
+    function highlighted(text, query, offset = 0) {
+      if (Array.isArray(query)) return bookSearch.marked(text, query, offset)
       const literal = query.trim().slice(0, 320)
       if (!literal) return text
       const pattern = literal.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
@@ -611,13 +727,13 @@ window.__ModuleLoader__.load({
         for (const link of links || []) {
           const a = link.start - start, b = link.end - start
           if (a < last || b > str.length) continue
-          if (a > last) nodes.push(highlighted(str.slice(last, a), query))
+          if (a > last) nodes.push(highlighted(str.slice(last, a), query, start + last))
           const label = str.slice(a, b)
-          nodes.push(btn(highlighted(label, query), undefined,
+          nodes.push(btn(highlighted(label, query, start + a), undefined,
             { key: link.start, className: 'pa-ref', ...referenceProps(link, label) }))
           last = b
         }
-        if (last < str.length) nodes.push(highlighted(str.slice(last), query))
+        if (last < str.length) nodes.push(highlighted(str.slice(last), query, start + last))
       }
       for (const part of parts || [{ text }]) {
         if (part.html) nodes.push(h('span', { key: offset, className: 'pa-math', title: part.text, dangerouslySetInnerHTML: { __html: part.html } }))
@@ -699,10 +815,122 @@ window.__ModuleLoader__.load({
       return items[Math.max(0, l - 1)]
     }
 
+    // Each pane may be reading a different page when synchronized scrolling
+    // is off. Keep a point on its own page/paragraph in view during reflow.
+    function holdPane(view, pane, guard) {
+      const line = () => view.getBoundingClientRect().top + Math.min(110, view.clientHeight * .26)
+      const y = line()
+      const page = atHeight(view.children, y)
+      const target = pane === 'text' ? atHeight(page.children, y) || page : page
+      const bounds = target.getBoundingClientRect()
+      const fraction = (y - bounds.top) / (bounds.height || 1)
+      const left = view.scrollLeft / view.scrollWidth
+      const atStart = view.scrollTop === 0
+      return () => {
+        const r = target.getBoundingClientRect()
+        view.scrollTop = atStart ? 0 : view.scrollTop + r.top + fraction * r.height - line()
+        if (pane === 'pdf') view.scrollLeft = left * view.scrollWidth
+        guard.current[pane] = { top: view.scrollTop, left: view.scrollLeft }
+      }
+    }
+
+    // Keep resize state here so dragging doesn't rerender the entire paper.
+    function ReaderCanvas({ viewport, text, guard, reflow }) {
+      const pair = !!(viewport && text)
+      const handle = useRef(), drag = useRef(), restore = useRef()
+      const defaults = { columns: 50, rows: 41 }
+      const clamp = n => Math.max(30, Math.min(70, Math.round(n)))
+      const [sizes, resize] = useState(() => {
+        const saved = preference('split', {}) || {}
+        const get = key => Number.isFinite(saved[key]) ? clamp(saved[key]) : defaults[key]
+        return { columns: get('columns'), rows: get('rows') }
+      })
+      const [columns, orient] = useState(false)
+      const onResize = useRef()
+      useLayoutEffect(() => { onResize.current = reflow })
+      const axis = columns ? 'columns' : 'rows'
+      const value = sizes[axis]
+      useLayoutEffect(() => {
+        const node = handle.current
+        if (!node) return
+        const grid = node.parentElement
+        let width = grid.clientWidth
+        const measure = () => {
+          if (!node.clientWidth) return
+          orient(node.clientHeight > node.clientWidth)
+          if (width && grid.clientWidth !== width) onResize.current()
+          width = grid.clientWidth
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(grid)
+        return () => observer.disconnect()
+      }, [pair])
+      useLayoutEffect(() => {
+        restore.current?.forEach(apply => apply())
+        restore.current = null
+      }, [sizes])
+      function anchors() {
+        const node = handle.current
+        return [holdPane(node.previousElementSibling, 'pdf', guard), holdPane(node.nextElementSibling, 'text', guard)]
+      }
+      function change(n) {
+        const next = clamp(n)
+        if (next === value) return
+        restore.current = drag.current?.anchors || anchors()
+        const result = { ...sizes, [axis]: next }
+        resize(result)
+        if (!drag.current) remember('split', result)
+      }
+      function start(e) {
+        if (e.button !== 0 || !e.isPrimary) return
+        const node = e.currentTarget
+        const space = columns ? node.parentElement.clientWidth - node.clientWidth : node.parentElement.clientHeight - node.clientHeight
+        if (space <= 0) return
+        node.setPointerCapture(e.pointerId)
+        node.focus({ preventScroll: true })
+        drag.current = { id: e.pointerId, axis, value, space, start: columns ? e.clientX : e.clientY, anchors: anchors() }
+      }
+      function slide(e) {
+        const d = drag.current
+        if (!d || d.id !== e.pointerId || axis !== d.axis) return
+        change(d.value + 100 * ((columns ? e.clientX : e.clientY) - d.start) / d.space)
+      }
+      function finish(e) {
+        if (drag.current?.id !== e.pointerId) return
+        drag.current = null
+        remember('split', sizes)
+      }
+      function keydown(e) {
+        if (e.altKey || e.metaKey || e.ctrlKey) return
+        const step = e.shiftKey ? 10 : 2
+        const delta = columns ? { ArrowLeft: -step, ArrowRight: step } : { ArrowUp: -step, ArrowDown: step }
+        if (e.key.startsWith('Arrow')) e.stopPropagation()
+        const next = { Home: 30, End: 70, Enter: defaults[axis] }[e.key] ?? value + delta[e.key]
+        if (!Number.isFinite(next)) return
+        e.preventDefault()
+        e.stopPropagation()
+        change(next)
+      }
+      const label = '原版 ' + value + '% · 正文 ' + (100 - value) + '%'
+      return h('div', { className: 'pa-canvas' },
+        h('div', { className: 'pa-panes' + (pair ? ' is-pair' : ''),
+          style: { '--columns': sizes.columns / 100, '--rows': sizes.rows / 100 } },
+          viewport, pair && h('div', {
+            className: 'pa-divider', ref: handle, role: 'separator', tabIndex: 0,
+            'aria-label': '调整原版和正文比例', 'aria-orientation': columns ? 'vertical' : 'horizontal',
+            'aria-valuemin': 30, 'aria-valuemax': 70, 'aria-valuenow': value, 'aria-valuetext': label,
+            title: '拖动或按方向键调整比例，双击或按回车复位',
+            onPointerDown: start, onPointerMove: slide, onLostPointerCapture: finish,
+            onDoubleClick: () => change(defaults[axis]), onKeyDown: keydown,
+          }, h('span', { 'aria-hidden': true }, label)), text))
+    }
+
     const cards = previews.components({ btn, icon, glyph, typeset, Illustration, saveFile })
     const { Navigator } = indexView.components({ btn, icon, cards, muted })
+    const { Panel: SearchPanel } = bookSearch.components({ btn, icon })
     const { Panel: PinPanel } = pins.components({ btn, icon, glyph, cards })
-    function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send }) {
+    function ReadingPane({ doc, state, active, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send, immersion }) {
       const { paper, layout } = doc
       const pages = layout.pages
       const key = paper.id + ':page'
@@ -726,7 +954,13 @@ window.__ModuleLoader__.load({
         remember(key + ':mode', mode)
       }, [key, lang, zoom, mode])
       const [tools, show] = useState('')
+      useLayoutEffect(() => {
+        if (immersion.quiet && tools) show('')
+      }, [immersion.quiet])
       const [needle, search] = useState('')
+      const [hitId, setHitId] = useState('')
+      const [scope, setScope] = useState('all')
+      const [kindFilter, setKindFilter] = useState('all')
       const [quote, setQuote] = useState('')
       const [selected, select] = useState(null)
       const [selection, selectText] = useState('')
@@ -753,7 +987,7 @@ window.__ModuleLoader__.load({
       const showText = mode !== 'pdf'
       const progress = state.translation
       const need = showText && lang && !doc.translated && layout.characters > 0 && (lang === 'both' || lang !== layout.language)
-      const query = needle || quote
+      const searching = active && tools === 'search'
       const toggle = name => () => {
         if (name === 'outline' || openOutline) resume.current = snapshot()
         show(tools === name ? '' : name)
@@ -785,6 +1019,10 @@ window.__ModuleLoader__.load({
       const all = useMemo(() => pages.flatMap(p => p.rows.map((row, i) =>
         ({ row, i, number: p.number, id: p.number + '-' + i, pair: doc.translations?.[p.number]?.[i] }))), [pages, doc.translations])
       const outline = useMemo(() => all.filter(it => it.row.kind === 'heading' || it.row.kind === 'title'), [all])
+      const tree = useMemo(() => indexView.sectionTree(pages), [pages])
+      const [folded, setFolded] = useState(() => tree.restore(preference(key + ':folded')))
+      const foldAnchor = useRef()
+      useEffect(() => remember(key + ':folded', [...folded]), [key, folded])
       const byId = useMemo(() => new Map(all.map(item => [item.id, item])), [all])
       const references = state.references
       const jump = id => move(byId.get(id))
@@ -801,11 +1039,12 @@ window.__ModuleLoader__.load({
       const model = { byId, targets: references?.targets || {}, math: state.math,
         pages: useMemo(() => new Map(pages.map(p => [p.number, p])), [pages]),
         fetchPage, expand, flash, ask, jump, pin: pinned.pin }
-      const hits = useMemo(() => {
-        const k = condensed(needle)
-        return !k ? [] : all.filter(({ row, pair }) => condensed(row.text).includes(k) ||
-          pair && (condensed(pair.zh).includes(k) || condensed(pair.en).includes(k)))
-      }, [all, needle])
+      const book = useMemo(() => searching ? bookSearch.index(all) : null, [all, searching])
+      const results = useMemo(() => book && bookSearch.scan(book, needle, scope, kindFilter),
+        [book, needle, scope, kindFilter])
+      const hits = useMemo(() => results ? [...results.values()] : [], [results])
+      const hitIndex = hits.findIndex(({ item }) => item.id === hitId &&
+        item.number === selected?.number && item.i === selected.i)
       const titleOf = item => language !== 'both' && item.pair?.[language] || item.row.text
       const chapterAt = pos => outline.findLast(o => o.number < pos.number || o.number === pos.number && o.i <= pos.i)
       const rememberPosition = pos => {
@@ -818,11 +1057,63 @@ window.__ModuleLoader__.load({
         setNumber(pos.number)
         setChapter(chapterAt(pos)?.id || '')
       }
+      function changeFolds(next) {
+        if (next === folded) return
+        preview.close()
+        cancelAnimationFrame(moveFrame.current)
+        cancelAnimationFrame(scrollFrame.current)
+        if (showText) {
+          const pos = cursor.current
+          const owner = tree.cover(pos.number + '-' + pos.i, next)
+          if (owner) {
+            rememberPosition(owner)
+            select(null)
+            selectText('')
+          }
+          // Preserve the text viewport even if the two panes scroll independently.
+          const view = textView.current
+          const y = view.getBoundingClientRect().top + 1
+          const page = atHeight(view.children, y)
+          if (page) {
+            const at = { number: +page.dataset.page, i: +(atHeight(page.children, y)?.dataset.row || 0) }
+            const heading = tree.cover(at.number + '-' + at.i, next)
+            foldAnchor.current = heading || { ...at, offsets: history.offsets(at, null, view) }
+          }
+        }
+        setFolded(next)
+      }
+      useLayoutEffect(() => {
+        const at = foldAnchor.current
+        if (!at) return
+        foldAnchor.current = null
+        align(at, 'text', false, false, at.offsets)
+        remember(key + ':offsets', snapshot())
+      }, [folded])
+      function foldButton(item) {
+        const id = item.id, closed = folded.has(id)
+        return icon('next', (closed ? '展开' : '折叠') + ' ' + titleOf(item), () => {
+          const next = new Set(folded)
+          if (closed) next.delete(id)
+          else next.add(id)
+          changeFolds(next)
+        }, { className: 'pa-icon pa-fold', 'aria-expanded': !closed })
+      }
       function align(pos, pane, top = false, gently = false, offsets) {
         const isPdf = pane === 'pdf'
         const view = isPdf ? sheet.current : textView.current
         if (!view || !view.clientHeight) return
-        const section = view.querySelector('[data-page="' + pos.number + '"]')
+        let section = view.querySelector('[data-page="' + pos.number + '"]')
+        // Passive PDF scrolling follows the visible parent without reopening
+        // a collapsed section. Explicit navigation reveals the actual target.
+        if (!isPdf && folded.size && !section?.querySelector('[data-row="' + pos.i + '"]')) {
+          const owner = tree.cover(pos.number + '-' + pos.i, folded)
+          if (owner) {
+            pos = owner
+            section = view.querySelector('[data-page="' + pos.number + '"]')
+            top = false
+            offsets = undefined
+          }
+        }
         if (!section) return
         const rect = section.getBoundingClientRect()
         const root = view.getBoundingClientRect()
@@ -860,8 +1151,18 @@ window.__ModuleLoader__.load({
         view.scrollTop += offset - margin
         guard.current[pane] = { top: view.scrollTop, left: view.scrollLeft }
       }
+      // The host can resize its sidebar without changing the reader mode.
+      function reflow() {
+        const pos = cursor.current
+        const saved = preference(key + ':offsets')
+        const offsets = saved && history.same(saved, pos) ? saved.offsets : null
+        for (const pane of ['pdf', 'text']) {
+          if (linked || Number.isFinite(offsets?.[pane])) align(pos, pane, pos.i === 0, false, offsets)
+        }
+      }
       function move(pos, from = '', top = false, group) {
         if (!history.valid(pages, pos)) return
+        if (from !== 'text' && folded.size) setFolded(tree.reveal(pos.number + '-' + pos.i, folded))
         preview.close()
         cancelAnimationFrame(scrollFrame.current)
         cancelAnimationFrame(moveFrame.current)
@@ -909,7 +1210,7 @@ window.__ModuleLoader__.load({
         const view = pane === 'pdf' ? sheet.current : textView.current
         const locked = guard.current[pane]
         if (!view || locked && Math.abs(view.scrollTop - locked.top) < 1 && Math.abs(view.scrollLeft - locked.left) < 1) return
-        preview.close()
+        preview.onScroll(view)
         guard.current[pane] = undefined
         cancelAnimationFrame(scrollFrame.current)
         scrollFrame.current = requestAnimationFrame(() => {
@@ -943,20 +1244,67 @@ window.__ModuleLoader__.load({
         cancelAnimationFrame(scrollFrame.current)
         cancelAnimationFrame(moveFrame.current)
       }, [])
+      const [help, showHelp] = useState(false)
+      const [singleKeys, enableKeys] = useState(() => preference('reader-keys', true) !== false)
+      function openKeys() {
+        preview.close()
+        showHelp(true)
+      }
+      function openDirectory(name) {
+        const closing = openOutline && category === name
+        directory(name)
+        if (closing) reader.current.focus({ preventScroll: true })
+        else requestAnimationFrame(() => outlineRef.current?.querySelector('.pa-cluster [aria-pressed=true]')?.focus({ preventScroll: true }))
+      }
+      const commands = {
+        '?': ['查看快捷键', openKeys],
+        '/': ['搜索原文与译文', () => {
+          if (tools === 'search') reader.current.querySelector('.pa-find input')?.select()
+          else toggle('search')()
+        }],
+        o: ['文章大纲', () => openDirectory('outline')],
+        g: ['图表导航', () => openDirectory('visual')],
+        b: ['添加或移除当前位置书签', () => nav.toggle(snapshot())],
+        m: ['书签列表', () => openDirectory('marks')],
+        p: ['固定当前段落', () => { if (passage) pinned.pin(current.number + '-' + current.i) }],
+        l: ['切换同步滚动（对照时）', () => { if (mode === 'pair') toggleSync() }],
+      }
       useEffect(() => {
-        if (!active || detail) return
+        if (!active || detail || help || preview.preview) return
         const shortcut = e => {
-          if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-            !['ArrowLeft', 'ArrowRight'].includes(e.key) ||
-            e.target.closest?.('input,textarea,select,dialog,[contenteditable=true]')) return
           const el = reader.current
-          if (!el?.clientHeight || !wide && !el.contains(e.target) && !el.matches(':hover')) return
+          const target = e.target
+          if (e.defaultPrevented || !el?.clientHeight || !(target instanceof Element) ||
+              !el.contains(target) && !(wide && (target === document.body || el.closest('.paper-atlas')?.contains(target)))) return
+          if (e.isComposing || e.keyCode === 229) {
+            // IME cancellation should not also exit the full-screen reader.
+            if (wide && e.key === 'Escape') e.stopPropagation()
+            return
+          }
+          if (e.ctrlKey || e.metaKey || target.closest('dialog,[role=dialog],[role=menu]')) return
+          const editing = target.isContentEditable || target.closest('input,textarea,select,[role=textbox],[role=combobox]')
+          let run
+          if (e.key === 'Escape' && !e.altKey && !e.shiftKey) {
+            if (!tools || el.querySelector('.pa-search') || editing && !target.closest('.pa-outline,.pa-find')) return
+            run = () => {
+              if (tools === 'search') find('')
+              toggle(tools)()
+              el.focus({ preventScroll: true })
+            }
+          } else if (editing) return
+          else if (e.altKey && !e.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            run = () => travel(e.key === 'ArrowLeft' ? -1 : 1)
+          } else if (singleKeys && !e.altKey && (!e.shiftKey || e.key === '?') && e.key.length === 1) {
+            run = commands[e.key.toLowerCase()]?.[1]
+          }
+          if (!run) return
           e.preventDefault()
           e.stopPropagation()
-          travel(e.key === 'ArrowLeft' ? -1 : 1)
+          if (!e.repeat || e.altKey) run()
         }
-        document.addEventListener('keydown', shortcut, true)
-        return () => document.removeEventListener('keydown', shortcut, true)
+        // Handle only reader-owned commands, before the outer Escape listener.
+        window.addEventListener('keydown', shortcut, true)
+        return () => window.removeEventListener('keydown', shortcut, true)
       })
       useLayoutEffect(() => {
         if (!active) return
@@ -971,15 +1319,34 @@ window.__ModuleLoader__.load({
         if (showText) align(at, 'text', at.i === 0, false, saved)
         setChapter(chapterAt(at)?.id || '')
       }, [active, mode, wide, zoom, openOutline, pinned.side])
-      // Keep the same paragraph visible as batches arrive or the line lengths change.
+      // Reflow around the paragraph the reader is actually looking at, even
+      // if the PDF is scrolled separately and owns the last selected position.
+      const [format, setFormat] = useState(readType)
+      useEffect(() => { remember('typography', format) }, [format])
+      const typeAnchor = useRef()
+      function changeType(next, nextSize) {
+        if (next === format && size === nextSize) return
+        const view = textView.current
+        if (view?.clientHeight) {
+          const y = view.getBoundingClientRect().top + Math.min(110, view.clientHeight * .26)
+          const page = atHeight(view.children, y)
+          const pos = { number: +page.dataset.page, i: Number(atHeight(page.children, y)?.dataset.row || 0) }
+          typeAnchor.current = { ...pos, offsets: history.offsets(pos, null, view) }
+        }
+        setFormat(next)
+        setSize(nextSize)
+      }
       const lastPair = useRef()
       useLayoutEffect(() => {
         if (!active || !showText) return
         const pos = cursor.current
         const fingerprint = [language, size, !!doc.translated, progress?.done].join('/')
-        if (lastPair.current && lastPair.current !== fingerprint) align(pos, 'text', pos.i === 0)
+        const saved = typeAnchor.current
+        typeAnchor.current = null
+        if (saved) align(saved, 'text', saved.i === 0, false, saved.offsets)
+        else if (lastPair.current && lastPair.current !== fingerprint) align(pos, 'text', pos.i === 0)
         lastPair.current = fingerprint
-      }, [language, size, progress?.done, doc.translated, showText, active])
+      }, [language, size, format, progress?.done, doc.translated, showText, active])
       useEffect(() => {
         if (!target) return
         search('')
@@ -995,20 +1362,44 @@ window.__ModuleLoader__.load({
         if ((next === 'both' || next !== layout.language) && layout.characters && state.ai && !progress &&
           !doc.translated && layout.characters <= 20000) translate()
       }
+      function visit(hit) {
+        setHitId(hit.item.id)
+        move(hit.item, '', false, searchGroup.current ??= {})
+      }
       function stepHit(delta) {
         if (!hits.length) return
-        const index = hits.findIndex(h => h.number === selected?.number && h.i === selected.i)
-        move(hits[index === -1 ? 0 : (index + delta + hits.length) % hits.length])
+        const i = hitIndex < 0 ? (delta > 0 ? 0 : hits.length - 1) : (hitIndex + delta + hits.length) % hits.length
+        visit(hits[i])
       }
       function find(value) {
         setQuote('')
+        setHitId('')
         search(value)
-        const k = condensed(value)
-        if (!k) { searchGroup.current = null; return }
-        const found = all.find(({ row, pair }) => condensed(row.text).includes(k) ||
-          pair && (condensed(pair.zh).includes(k) || condensed(pair.en).includes(k)))
-        if (found) move(found, '', false, searchGroup.current ??= {})
+        if (!value.trim()) searchGroup.current = null
       }
+      function closeSearch() {
+        find('')
+        show('')
+        // In immersive mode the toolbar is hidden. Keep shortcuts in the
+        // reader instead of leaving focus on the removed search input.
+        const button = reader.current?.querySelector('[aria-label="搜索原文"]')
+        const focus = button?.getClientRects().length ? button : reader.current
+        focus?.focus({ preventScroll: true })
+      }
+      useEffect(() => {
+        if (!searching || detail || preview.preview) return
+        const escape = e => {
+          if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !reader.current?.clientHeight ||
+            reader.current.querySelector('dialog[open]') ||
+            !reader.current.contains(e.target) && e.target.closest?.('input,textarea,select,[contenteditable=true]') ||
+            !wide && !reader.current.contains(e.target) && !reader.current.matches(':hover')) return
+          e.preventDefault()
+          e.stopPropagation()
+          closeSearch()
+        }
+        document.addEventListener('keydown', escape, true)
+        return () => document.removeEventListener('keydown', escape, true)
+      }, [searching, detail, preview.preview, wide])
       function capture(event) {
         const item = event.target.closest('[data-row]')
         if (!item || event.target.closest('button,summary')) return
@@ -1043,6 +1434,11 @@ window.__ModuleLoader__.load({
       }
       function paragraph(p, row, i) {
         const kind = row.kind
+        const matches = results?.get(p.number + '-' + i)?.parts
+        const highlights = lang => matches?.find(part => part.lang === lang)?.marks || quote
+        const pair = doc.translations?.[p.number]?.[i]
+        const main = pair && language !== 'both' ? language : row.source
+        const query = highlights(main)
         const shared = { key: i, 'data-row': i, className: 'pa-para is-' + kind +
           (kind === 'heading' ? ' level-' + (row.level || 1) : '') +
           (selected?.number === p.number && selected.i === i ? ' is-current' : '') }
@@ -1051,32 +1447,42 @@ window.__ModuleLoader__.load({
           return h('div', shared, kind === 'figure' ? graphic :
             h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
         }
-        const pair = doc.translations?.[p.number]?.[i]
         const links = references?.links[p.number + '-' + i]
-        const main = pair && language !== 'both' ? language : row.source
         const second = main === 'en' ? 'zh' : 'en'
         const heading = kind === 'title' ? 'h1' : kind === 'heading' ? 'h' + ((row.level || 1) + 1) : 'p'
+        const id = p.number + '-' + i
+        const foldable = tree.branches.has(id)
+        if (foldable) shared.className += ' has-fold'
         return h('div', shared,
+          foldable && foldButton(byId.get(id)),
           h(heading, { lang: main }, typeset(pair?.[main] || row.text, state.math, query, links?.[main], referenceProps)),
-          language === 'both' && pair && pair[main] !== pair[second] &&
-            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, query, links?.[second], referenceProps)))
+          (language === 'both' || matches?.some(part => part.lang === second) && hitId === p.number + '-' + i &&
+            selected?.number === p.number && selected.i === i) &&
+            pair && pair[main] !== pair[second] &&
+            h('p', { lang: second, className: 'pa-translation' }, typeset(pair[second], state.math, highlights(second), links?.[second], referenceProps)))
       }
       const viewport = showPDF && h('div', { className: 'pa-paper-view', ref: sheet, tabIndex: 0, 'aria-label': 'PDF 原版',
         onScroll: () => sync('pdf') },
         ...pages.map(p => h(PaperPage, { key: p.number, page: p, fetchPage, zoom, references, referenceProps,
           selected: selected?.number === p.number && selected.i, read: () => setMode('read'), pick: i => viewPage(p, i, 'pdf') })))
       const text = showText && h('div', { className: 'pa-text-view', ref: textView, tabIndex: 0, 'aria-label': '连续正文',
+        'data-face': format.face, 'data-measure': format.measure, 'data-leading': format.leading, 'data-gap': format.gap,
         onScroll: () => sync('text'), onMouseUp: capture, onKeyUp: capture },
-        ...pages.map(p => h('article', { className: 'pa-reading', 'data-page': p.number, key: p.number, 'aria-label': '正文第 ' + p.number + ' 页' },
-          !p.rows.length && muted('本页没有可读文字，请查看原版。'),
-          ...p.rows.map((r, i) => paragraph(p, r, i)))))
+        ...pages.map(p => {
+          // Keep only visible DOM children so scroll hit testing remains ordered.
+          const rows = p.rows.map((r, i) => tree.cover(p.number + '-' + i, folded) ? null : paragraph(p, r, i))
+          if (!rows.some(Boolean) && tree.cover(p.number + '-0', folded)) return null
+          return h('article', { className: 'pa-reading', 'data-page': p.number, key: p.number, 'aria-label': '正文第 ' + p.number + ' 页' },
+            !rows.length && muted('本页没有可读文字，请查看原版。'), ...rows)
+        }))
       function bookmarkTitle(m) {
         const item = byId.get(m.number + '-' + m.i)
         return (item && (cards.copyOf(item, model).row.text || model.targets[item.id]?.label) || '原版').slice(0, 42) + ' · p.' + m.number
       }
       const toc = openOutline && h(Navigator, {
+        folding: { tree, ids: folded, set: changeFolds },
         rail: outlineRef, category, model, choose: setCategory, close: toggle('outline'),
-        counts: { marks: nav.marks.length, outline: outline.length || pages.length },
+        counts: { marks: nav.marks.length, outline: tree.count || outline.length || pages.length },
         marks: h('section', { className: 'pa-bookmarks' },
           h('div', { className: 'pa-bar' }, muted('书签 · ' + nav.marks.length),
             tag(nav.marks.some(m => history.same(m, cursor.current)) ? '移除当前书签' : '收藏当前位置', () => nav.toggle(snapshot()))),
@@ -1086,13 +1492,16 @@ window.__ModuleLoader__.load({
             icon('close', '移除第 ' + m.number + ' 页书签', () => nav.toggle(m))))),
         outline: outline.length ? outline.map(item => {
           const { row, id, number, pair } = item
-          return btn(h(Fragment, null,
+          if (tree.cover(id, folded)) return null
+          const entry = btn(h(Fragment, null,
             h('span', null, titleOf(item), language === 'both' && pair && pair.en !== pair.zh &&
               h('small', null, pair[row.source === 'en' ? 'zh' : 'en'])),
             h('span', { className: 'pa-folio' }, number)),
           () => { move(item); show('') },
           { key: id, className: 'pa-toc-item toc-' + (row.kind === 'title' ? 0 : row.level || 1),
-            'aria-current': chapter === id ? 'location' : undefined })
+            'aria-current': (tree.cover(chapter, folded)?.id || chapter) === id ? 'location' : undefined })
+          return row.kind === 'title' ? entry : h('div', { key: id, className: 'pa-toc-row',
+            style: { paddingLeft: ((row.level || 1) - 1) * 13 + 'px' } }, tree.branches.has(id) && foldButton(item), entry)
         }) : h(Fragment, null, muted('未识别到章节，可按页跳转。'),
           ...pages.map(p => btn('第 ' + p.number + ' 页', () => { locate(p.number); show('') },
             { key: p.number, className: 'pa-toc-item' }))),
@@ -1111,12 +1520,19 @@ window.__ModuleLoader__.load({
       const chapterItem = outline.find(o => o.id === chapter)
       return h('section', { className: 'pa-reader', ref: reader, tabIndex: -1, hidden: !active, style: { '--reading-size': size + 'px' },
         onKeyDown: e => {
-          if (e.target.closest('button,select,input,textarea,dialog') || e.altKey || e.metaKey || e.ctrlKey) return
+          if (preview.preview || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.target.isContentEditable ||
+              e.target.closest('button,select,input,textarea,dialog,[role=dialog],[role=textbox]') ||
+              e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             const next = pages[index + (e.key === 'ArrowLeft' ? -1 : 1)]
             if (next) { e.preventDefault(); locate(next.number) }
           }
         } },
+        immersion.quiet && h('div', { className: 'pa-locator' },
+          icon('chrome', '显示阅读工具栏', immersion.reveal, { 'aria-expanded': false }),
+          h('span', { className: 'pa-now', title: paper.title }, chapterItem ? titleOf(chapterItem) : paper.title),
+          h('span', { className: 'pa-folio' }, (index + 1) + ' / ' + pages.length),
+          btn('退出沉浸', immersion.exit, { className: 'pa-quiet', title: '退出沉浸 · Esc' })),
         h('div', { className: 'pa-toolbar' }, navigation,
           h('div', { className: 'pa-controls' },
             actions(btn(h(Fragment, null, glyph('list'), h('span', { className: 'pa-extra' }, '大纲')),
@@ -1128,22 +1544,19 @@ window.__ModuleLoader__.load({
               icon('plus', '放大原版', () => zoomTo(zoom + 15))),
               btn('Aa', toggle('type'), { title: '阅读设置', 'aria-label': '阅读设置', className: 'pa-icon', 'aria-pressed': tools === 'type' }),
               icon('find', '搜索原文', toggle('search'), { 'aria-pressed': tools === 'search' })))),
-        tools === 'search' && h('div', { className: 'pa-find' },
-          h('input', { type: 'search', 'aria-label': '搜索原文和已译文字', autoFocus: true, placeholder: '搜索原文和已译文字', maxLength: 250,
-            value: needle, onChange: e => find(e.target.value), onKeyDown: e => { if (e.key === 'Enter') stepHit(e.shiftKey ? -1 : 1) } }),
-          muted(hits.length + ' 段'), actions(icon('prev', '上一处', () => stepHit(-1), { disabled: !hits.length }),
-            icon('next', '下一处', () => stepHit(1), { disabled: !hits.length }), icon('close', '关闭搜索', () => { find(''); show('') }))),
-        tools === 'type' && h('div', { className: 'pa-options' },
-          actions(icon('minus', '缩小字号', () => setSize(Math.max(14, size - 1))), h('span', { className: 'pa-level' }, size + 'px'),
-            icon('plus', '放大字号', () => setSize(Math.min(28, size + 1)))),
-          choices('背景', { normal: '默认', warm: '暖纸' }, warm ? 'warm' : 'normal', v => setWarm(v === 'warm')),
-          paper.pdf && btn('下载原 PDF', original, { className: 'pa-quiet' }),
-          icon('close', '关闭阅读设置', () => show(''))),
+        searching && h(SearchPanel, { query: needle, change: find, scope, setScope, kind: kindFilter, setKind: setKindFilter,
+          hits, current: hitIndex, translated: book.translated, visit, step: stepHit },
+          actions(icon('prev', '上一处', () => stepHit(-1), { disabled: !hits.length }),
+            icon('next', '下一处', () => stepHit(1), { disabled: !hits.length }), icon('close', '关闭搜索', closeSearch))),
+        tools === 'type' && h(TypePanel, { format, size, change: changeType, warm, setWarm,
+          download: paper.pdf && original, close: () => show('') }),
         status && h('div', { className: 'pa-options pa-progress', role: 'status' }, status),
         detail && h(Detail, { detail, close: () => expand(null) }),
-        h('div', { className: 'pa-stage' }, toc, h('div', { className: 'pa-canvas' + (showPDF && showText ? ' is-pair' : '') }, viewport, text),
+        h('div', { className: 'pa-stage' }, toc, h(ReaderCanvas, { viewport, text, guard, reflow }),
           pinned.current && h(PinPanel, { api: pinned, model }),
           preview.preview && h(cards.Preview, { api: preview, model })),
+        active && help && h(ReaderKeys, { commands, enabled: singleKeys, close: () => showHelp(false),
+          change: value => { remember('reader-keys', value); enableKeys(value) } }),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
         h('div', { className: 'pa-pager' },
           actions(h('div', { className: 'pa-trail' },
@@ -1154,7 +1567,9 @@ window.__ModuleLoader__.load({
             h('select', { 'aria-label': '选择页码', value: number, onChange: e => locate(Number(e.target.value)) },
               ...pages.map(p => h('option', { key: p.number, value: p.number },
                 p.number === number && pages.length > 1 ? number + ' / ' + pages.at(-1).number : '第 ' + p.number + ' 页'))),
-            icon('next', '下一页', () => locate(pages[index + 1].number), { disabled: index === pages.length - 1 })),
+            icon('next', '下一页', () => locate(pages[index + 1].number), { disabled: index === pages.length - 1 }),
+            icon('keyboard', '阅读快捷键', openKeys, { title: singleKeys ? '阅读快捷键 · ?' : '阅读快捷键',
+              'aria-haspopup': 'dialog', 'aria-keyshortcuts': singleKeys ? '?' : undefined })),
           h('span', { className: 'pa-extra pa-muted pa-now' }, selection ? '已选 ' + selection.length + ' 字' :
             chapterItem ? titleOf(chapterItem) : showPDF ? '点击原文定位段落' : '选中文字后追问'),
           actions(mode === 'pair' && icon('link', '同步滚动', toggleSync, { 'aria-pressed': linked }),
@@ -1175,6 +1590,46 @@ window.__ModuleLoader__.load({
       })
       const [target, locate] = useState(null)
       const [config, setConfig] = useState(false)
+      // Independent of the host's full-width popover. Only deliberate scrolling
+      // of the paper dismisses temporarily revealed controls.
+      const [immersion, setImmersion] = useState('')
+      const quiet = immersion === 'quiet'
+      const enter = () => { setConfig(false); setImmersion('quiet') }
+      const exit = () => setImmersion('')
+      const wasImmersed = useRef(false)
+      useLayoutEffect(() => {
+        const node = root.current
+        if (tab === 'source' && (immersion || wasImmersed.current)) {
+          node?.querySelector(quiet ? '.pa-locator button' : '.pa-head .pa-immerse')?.focus({ preventScroll: true })
+        }
+        wasImmersed.current = !!immersion
+      }, [immersion, tab])
+      useEffect(() => {
+        if (!immersion) return
+        const node = root.current
+        const escape = e => {
+          if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !node.clientHeight ||
+            !expanded && !node.contains(e.target) && !node.matches(':hover') ||
+            node.querySelector('dialog[open],.pa-preview,.pa-search') ||
+            e.target.closest?.('input,textarea,select,[contenteditable=true]')) return
+          e.preventDefault()
+          e.stopPropagation()
+          exit()
+        }
+        const onRead = e => {
+          if (quiet || config || e.ctrlKey || e.metaKey || !e.target.closest?.('.pa-paper-view,.pa-text-view') ||
+            node.querySelector('dialog[open],.pa-preview,.pa-find,.pa-outline,.pa-type,.pa-reader>.pa-options:not(.pa-progress)')) return
+          enter()
+        }
+        document.addEventListener('keydown', escape, true)
+        node.addEventListener('wheel', onRead, { passive: true })
+        node.addEventListener('touchmove', onRead, { passive: true })
+        return () => {
+          document.removeEventListener('keydown', escape, true)
+          node.removeEventListener('wheel', onRead)
+          node.removeEventListener('touchmove', onRead)
+        }
+      }, [immersion, expanded, config])
       const [offerPdf, offer] = useState(!paper.pdf && (/\.pdf$/i.test(paper.source) || /^https:\/\/arxiv\.org/.test(paper.source)))
       const [includeImages, withImages] = useState(false)
       const [includeFigures, withFigures] = useState(true)
@@ -1188,6 +1643,7 @@ window.__ModuleLoader__.load({
       const lora = /2106\.09685/.test(paper.source) || /\bLoRA\b/i.test(paper.title)
       const labPage = pages.find(p => /low.rank.parametrized update|W0\s*\+\s*BA|ΔW\s*=\s*BA/i.test(p.text))?.number
       const go = next => {
+        if (next !== 'source') exit()
         setTab(next)
         setConfig(false)
         if (top.current) top.current.scrollTop = 0
@@ -1203,6 +1659,8 @@ window.__ModuleLoader__.load({
       }
       const settings = options => send({ action: 'settings', ...options })
       async function ask(question, number, r, quoted) {
+        wasImmersed.current = false
+        exit()
         if (expanded) closeWide()
         const source = pages.find(p => p.number === number)
         const text = quoted || source?.text.slice(0, 1100) || guide.overview
@@ -1294,12 +1752,16 @@ window.__ModuleLoader__.load({
           choices('阅读版式', { pdf: '原版', pair: '对照', read: '正文' }, mode, setMode) :
           tab === 'source' ? tag('换一篇', change) : tag('返回原文', () => go('source')))
       return h(Fragment, null,
-        h('div', { className: 'pa-head' },
+        h('div', { className: 'pa-head' + (immersion ? ' is-immersive' : '') + (quiet ? ' is-quiet' : '') },
           h('div', { className: 'pa-symbol', title: 'Paper Atlas' }, h(BookIcon)),
           h('span', { className: 'pa-doc-title', title: paper.title + ' · ' + paper.source }, paper.title),
           actions(btn(h(Fragment, null, h('span', { className: 'pa-dot' + (state.record ? ' is-on' : '') }),
             h('span', { className: 'pa-extra' }, !state.record ? '已暂停' : state.busy ? '整理中' : '记录中')), toggleRecord,
             { className: 'pa-quiet', 'aria-label': pause, title: pause }),
+            tab === 'source' && immersion && icon('chrome', '收起阅读工具栏', enter, { 'aria-expanded': true }),
+            tab === 'source' && btn(h(Fragment, null, glyph('quiet'), h('span', { className: 'pa-extra' }, immersion ? '退出沉浸' : '沉浸')),
+              immersion ? exit : enter, { className: 'pa-quiet pa-immerse', 'aria-pressed': !!immersion,
+                'aria-label': immersion ? '退出沉浸' : '沉浸阅读', title: immersion ? '退出沉浸 · Esc' : '沉浸阅读' }),
             icon('settings', '伴读设置', () => setConfig(!config), { 'aria-pressed': config }),
             btn(h(Fragment, null, glyph(expanded ? 'exit' : 'focus'), h('span', { className: 'pa-extra' }, expanded ? '退出' : '专注')), wide,
               { className: 'pa-quiet', 'aria-label': expanded ? '退出专注阅读' : '专注阅读', title: expanded ? '退出专注阅读' : '专注阅读' }))),
@@ -1321,7 +1783,7 @@ window.__ModuleLoader__.load({
           state.ai && btn('重新生成导读', () => send({ action: 'analyze', paper: paper.id }), { disabled: state.busy > 0 })),
         tab !== 'source' && navigation,
         h(ReadingPane, { state, doc, send, active: tab === 'source', navigation: tab === 'source' && navigation, mode, setMode, size, setSize, warm, setWarm, wide: expanded,
-          ask, take, target, settings, fail, flash }),
+          ask, take, target, settings, fail, flash, immersion: { quiet, reveal: () => setImmersion('tools'), exit } }),
         tab !== 'source' && h('div', { className: 'pa-essay', ref: top, style: { '--reading-size': size + 'px' } },
           h('section', null, h('h2', null, paper.title), tab === 'notes' ? notesPanel() : guidePanel())))
     }
