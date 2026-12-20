@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { findArxiv, parsePaper } from '../lib/paper.js'
 import { renderPdfPage } from '../lib/pdf.js'
-
-const hasPoppler = spawnSync('pdftotext', ['-v'], { timeout: 3000 }).status === 0
-const requiresPoppler = { skip: hasPoppler ? false : '需要安装 Poppler（pdftotext）' }
-const hasRaster = spawnSync('pdftoppm', ['-v'], { timeout: 3000 }).status === 0
-const hasTsv = /-tsv\b/.test(spawnSync('pdftotext', ['-h'], { encoding: 'utf8', timeout: 3000 }).stderr)
-const requiresLayout = { skip: hasRaster && hasTsv ? false : '需要 pdftoppm 和支持 -tsv 的 pdftotext' }
 
 // A small ASCII PDF generated entirely in memory, including a valid cross-reference table.
 function pdfFixture(lines) {
@@ -88,7 +81,7 @@ test('rejects malformed, empty and oversized inputs without fetching or opening 
   await assert.rejects(parsePaper({ kind: 'pdf', data: 'a'.repeat(28_000_000) }), /20 MiB/)
 })
 
-test('extracts real PDF pages through Poppler from stdin, with no path arguments', requiresPoppler, async () => {
+test('extracts real PDF pages from in-memory bytes, with no path arguments', async () => {
   const bytes = pdfFixture(['Attention test', '', 'Third page here', ''])
   const data = bytes.toString('base64')
   let saved
@@ -105,7 +98,7 @@ test('extracts real PDF pages through Poppler from stdin, with no path arguments
   assert.equal(result.truncated, false)
 })
 
-test('preserves original page count after text truncation and caps the PDF at 500 pages', requiresPoppler, async () => {
+test('preserves original page count after text truncation and caps the PDF at 500 pages', async () => {
   const line = '(' + 'Text'.repeat(16) + ') Tj 0 -16 Td '
   const many = Array(501).fill({ content: 'BT /F1 12 Tf 30 95 Td ' + line.repeat(5) + 'ET\n' })
   const paper = await parsePaper({ kind: 'pdf', data: pdfFixture(many).toString('base64') })
@@ -114,9 +107,7 @@ test('preserves original page count after text truncation and caps the PDF at 50
   assert.ok(paper.pages.length < paper.pageCount)
 })
 
-test('opens image-only PDF with an attached original and renders graphics on a page without text', {
-  skip: !hasPoppler || !hasRaster,
-}, async () => {
+test('opens image-only PDF with an attached original and renders graphics on a page without text', async () => {
   const bytes = pdfFixture(['', { content: '0 0 1 rg 40 30 200 70 re f\n' }])
   const doc = await parsePaper({ kind: 'pdf', name: 'scan.pdf', data: bytes.toString('base64') }, {
     onPdf: pdf => assert.deepEqual(pdf, bytes),
@@ -131,7 +122,7 @@ test('opens image-only PDF with an attached original and renders graphics on a p
   await assert.rejects(renderPdfPage(bytes, 3), /PDF/)
 })
 
-test('uses the rotated crop box, merges wrapped words and preserves punctuation in selectable blocks', requiresLayout, async () => {
+test('uses the rotated crop box, merges wrapped words and preserves punctuation in selectable blocks', async () => {
   const content = 'BT /F1 12 Tf 60 75 Td (The inter-) Tj 0 -16 Td (active figure <1> & 2) Tj ET\n'
   const attrs = '/CropBox [30 10 330 110]'
   const pdf = pdfFixture(['Other page', { content, attrs }, { content, attrs: attrs + ' /Rotate 90' }])
@@ -154,12 +145,12 @@ test('uses the rotated crop box, merges wrapped words and preserves punctuation 
   assert.ok(Math.abs(cw.w - normal.h) < 0.002)
 })
 
-test('provides useful errors for image-only and invalid PDFs', requiresPoppler, async () => {
+test('provides useful errors for image-only and invalid PDFs', async () => {
   await assert.rejects(parsePaper({ kind: 'pdf', data: pdfFixture(['', '2']).toString('base64') }), /OCR/)
   await assert.rejects(parsePaper({ kind: 'pdf', data: Buffer.from('%PDF-broken').toString('base64') }), /无法解析/)
 })
 
-test('arXiv fetch uses only a canonical HTTPS endpoint and a bounded timeout', requiresPoppler, async t => {
+test('arXiv fetch uses only a canonical HTTPS endpoint and a bounded timeout', async t => {
   const bytes = pdfFixture(['Paper from archive'])
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(bytes))
   for (const data of ['2402.12345v2', 'arXiv:2402.12345v2', 'http://arxiv.org/pdf/2402.12345v2.pdf?download=1']) {

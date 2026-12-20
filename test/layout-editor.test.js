@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,8 +8,6 @@ import { Notebook } from '../lib/notebook.js'
 import { editLayout } from '../lib/layout-editor.js'
 import { extractRegion, rectangle, splitRegions } from '../lib/layout-selection.js'
 
-const poppler = { skip: !spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr?.includes('-tsv') ||
-  spawnSync('pdftoppm', ['-v']).status !== 0 }
 const file = readFileSync(new URL('../scripts/fixture/lora.pdf', import.meta.url))
 const pdf = { kind: 'pdf', data: file.toString('base64') }
 const rect = { x: .04, y: .34, w: .88, h: .031 }
@@ -51,7 +48,7 @@ test('rectangle bounds and selection use word centres from the physical page', (
   assert.throws(() => splitRegions(tsv, { ...row, text: 'mismatch' }, 3), /无法对齐/)
 })
 
-test('split and merge shift the exact pairs and internal anchors, then undo across reopens', poppler, async t => {
+test('split and merge shift the exact pairs and internal anchors, then undo across reopens', async t => {
   const { book, home, dir } = await open(t)
   const row = book.doc.layout.pages[0].rows[4]
   const at = row.text.indexOf('The original')
@@ -99,7 +96,7 @@ test('split and merge shift the exact pairs and internal anchors, then undo acro
   await assert.rejects(edit(again, 'undo', 4), /没有可撤销/)
 })
 
-test('selection preview is read-only and cannot substitute client text, stale rows or forged boxes', poppler, async t => {
+test('selection preview is read-only and cannot substitute client text, stale rows or forged boxes', async t => {
   const { book } = await open(t)
   const old = structuredClone(book.doc)
   const preview = await edit(book, 'replace', 4, { rect, action: 'layout-preview' })
@@ -120,7 +117,7 @@ test('selection preview is read-only and cannot substitute client text, stale ro
   assert.deepEqual(book.doc.translations, old.translations)
 })
 
-test('roles, outline and figure edits persist by paper and reuse matching translations', poppler, async t => {
+test('roles, outline and figure edits persist by paper and reuse matching translations', async t => {
   const { book, dir } = await open(t)
   const old = structuredClone(book.doc)
   await edit(book, 'role', 3, { kind: 'heading', level: 3 })
@@ -147,7 +144,7 @@ test('roles, outline and figure edits persist by paper and reuse matching transl
   assert.deepEqual(book.doc.layout.pages, old.layout.pages)
 })
 
-test('reject malformed edits, competing translation and layout changes during a PDF read', poppler, async t => {
+test('reject malformed edits, competing translation and layout changes during a PDF read', async t => {
   const { book } = await open(t)
   const prior = structuredClone(book.doc)
   await assert.rejects(edit(book, 'merge', 4), /相邻/)
@@ -188,7 +185,7 @@ test('browser positions after a split or merge continue to identify unaffected r
   assert.equal(module.reposition({ ...edit, page: 2 }, mark), mark)
 })
 
-test('the undo log is bounded and a refused commit keeps the prior in-memory layout', poppler, async t => {
+test('the undo log is bounded and a refused commit keeps the prior in-memory layout', async t => {
   const { book } = await open(t)
   const before = book.doc
   const fail = t.mock.method(book, 'commit', () => { throw new Error('无法写入状态') })

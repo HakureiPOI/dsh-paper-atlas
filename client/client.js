@@ -656,7 +656,7 @@ window.__ModuleLoader__.load({
           muted(paper.source + ' · ' + (paper.pageCount || pages.length) + ' 页'),
           !paper.pdf && (/\.pdf$/i.test(paper.source) || /^https:\/\/arxiv\.org/.test(paper.source)) &&
             muted('这是旧版提取的文字。重新导入相同 PDF 可恢复图表和版式，保留原笔记。'),
-          paper.pdf && !doc.layout.geometry && muted('未取得可靠的版面坐标。可查看原版，或安装支持 TSV 的 Poppler 后重新导入。'),
+          paper.pdf && !doc.layout.geometry && muted('未取得可靠的版面坐标。可查看原版，扫描件请先做文字识别再导入。'),
           doc.layout.structure && h(StructureStatus, { info: doc.layout.structure }),
           paper.truncated && muted('导读只使用已提取的前 10 万字符。'),
           h(models.Scope, { value: state.scope, change: scope => settings({ scope }) }),

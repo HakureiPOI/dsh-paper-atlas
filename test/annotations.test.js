@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -103,10 +102,7 @@ test('pasted text annotations persist across restarts and paper switches, scoped
   assert.equal(other.doc.annotations, undefined)
 })
 
-test('saving a real PDF annotation uses the cached raster, preserves links and keeps the PDF unchanged', {
-  skip: !/-tsv\b/.test(spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr) ||
-    spawnSync('pdftoppm', ['-v']).status !== 0,
-}, async t => {
+test('saving a real PDF annotation uses the cached raster, preserves links and keeps the PDF unchanged', async t => {
   const create = book(t)
   const b = create('pdf')
   const bytes = readFileSync(new URL('../scripts/fixture/references.pdf', import.meta.url))

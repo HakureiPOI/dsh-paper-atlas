@@ -14,6 +14,8 @@ try {
   assert.equal(pkg.version, manifest.version)
   const paths = new Set(pkg.files.map(file => file.path))
   const expected = new Set(['README.md', 'package.json', 'cordis.patch.yml', 'index.js',
+    'lib/vendor/pdfium/pdfium.wasm', 'lib/vendor/pdfium/LICENSE.md',
+    'lib/vendor/pdfium/THIRD_PARTY_NOTICES.md', 'lib/vendor/pdfium/README.md',
     'lib/vendor/temml/LICENSE', 'lib/vendor/temml/README.md'])
   for (const dir of ['client', 'lib']) {
     for (const file of readdirSync(dir, { recursive: true })) {

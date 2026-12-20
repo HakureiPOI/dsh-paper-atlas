@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
 import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -7,6 +6,7 @@ import { basename, join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { mockPdfTool } from './mock-pdf-tool.js'
 import { apply } from '../index.js'
 import { Notebook } from '../lib/notebook.js'
 
@@ -227,19 +227,14 @@ test('an opted-in arXiv download failure leaves the previous paper and notes int
 })
 
 // Delay the network response until the desired turns/settings have been observed.
-// Mock only the PDF conversion process, so these queue tests also run without Poppler.
+// Stub the PDF conversion so the queue assertions do not depend on render timing.
 function deferredPaper(t) {
   const response = Promise.withResolvers()
   const fetch = t.mock.method(globalThis, 'fetch', () => response.promise)
-  const convert = t.mock.method(childProcess, 'execFile', (_command, _args, _options, done) => {
+  mockPdfTool(t, (_command, _args, _options, done) => {
     const stdin = new PassThrough()
     stdin.once('finish', () => done(null, '新论文\n新的摘要。', ''))
     return { stdin }
-  })
-  syncBuiltinESMExports()
-  t.after(() => {
-    convert.mock.restore()
-    syncBuiltinESMExports()
   })
   return async () => {
     assert.equal(fetch.mock.callCount(), 1)
@@ -764,11 +759,8 @@ test('disabling AI or switching papers discards in-flight translations even when
 })
 
 const lesson = readFileSync(new URL('../scripts/fixture/lora.pdf', import.meta.url))
-const withPdf = {
-  skip: ['pdftotext', 'pdftoppm'].every(bin => childProcess.spawnSync(bin, ['-v']).status === 0) ? false : '需要 Poppler',
-}
 
-test('a PDF persists across restarts and its image only ships in opted-in downloads', withPdf, async t => {
+test('a PDF persists across restarts and its image only ships in opted-in downloads', async t => {
   const { home, api, reopen } = mount(t)
   const data = lesson.toString('base64')
   const input = { kind: 'pdf', name: 'lesson.pdf', data, ai: false }
@@ -897,7 +889,7 @@ test('a partial first batch survives closing the reader and retries only the rem
   assert.equal((await api('state')).doc.translated, true)
 })
 
-test('0.3 layouts upgrade from saved bytes on reopen or re-import and export all original crops', withPdf, async t => {
+test('0.3 layouts upgrade from saved bytes on reopen or re-import and export all original crops', async t => {
   const { api, home, reopen } = mount(t)
   const data = readFileSync(new URL('../scripts/fixture/technical.pdf', import.meta.url)).toString('base64')
   const input = { kind: 'pdf', name: 'technical.pdf', data, ai: false }
@@ -932,7 +924,7 @@ test('0.3 layouts upgrade from saved bytes on reopen or re-import and export all
   assert.equal(content.match(/data:image\/png;base64,/g).length, 6)
 })
 
-test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not by ordinal', withPdf, async t => {
+test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not by ordinal', async t => {
   const { api, home, reopen } = mount(t)
   const input = { kind: 'pdf', name: 'lesson.pdf', data: lesson.toString('base64'), ai: false }
   const { doc } = await api('open', input)
@@ -964,7 +956,7 @@ test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not 
   await api('image', { paper, page: 10 }, 400)
 })
 
-test('opening an existing 0.4 PDF indexes links without invalidating translations or changing the layout', withPdf, async t => {
+test('opening an existing 0.4 PDF indexes links without invalidating translations or changing the layout', async t => {
   const { api, home, reopen } = mount(t)
   const data = readFileSync(new URL('../scripts/fixture/references.pdf', import.meta.url)).toString('base64')
   const { doc } = await api('open', { kind: 'pdf', data, ai: false })

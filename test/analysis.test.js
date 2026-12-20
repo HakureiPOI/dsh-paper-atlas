@@ -1,5 +1,4 @@
 import { test } from 'node:test'
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parsePaper } from '../lib/paper.js'
 import { prepareArticle } from '../lib/article.js'
@@ -322,9 +321,7 @@ test('technical blocks retain cells, formulae and algorithm order without unalig
   assert.equal(input(ctx).pages.length, 1)
 })
 
-test('aligned technical PDF passes the same two equations, procedure and table to the guide and note', async t => {
-  const help = spawnSync('pdftotext', ['-h'], { encoding: 'utf8', timeout: 3000 })
-  if (help.status !== 0 || !/-tsv\b/.test(help.stderr)) return t.skip('需要带 TSV 支持的 Poppler')
+test('aligned technical PDF passes the same two equations, procedure and table to the guide and note', async () => {
   const fixture = file => readFileSync(new URL('../scripts/fixture/' + file, import.meta.url))
   const pdf = fixture('technical.pdf')
   const signal = AbortSignal.timeout(15000)

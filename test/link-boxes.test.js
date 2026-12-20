@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import { mockPdfTool } from './mock-pdf-tool.js'
 import { pdfLayout } from '../lib/layout.js'
 import { linkBoxes } from '../lib/link-boxes.js'
 import { references } from '../lib/references.js'
@@ -16,7 +15,7 @@ const page = { number: 3, rows: [{
 }] }
 
 function mock(t, words) {
-  const call = t.mock.method(childProcess, 'execFile', (_, args, options, done) => {
+  return mockPdfTool(t, (_, args, options, done) => {
     const stdin = new PassThrough()
     stdin.once('finish', () => {
       if (!words) return done(new Error('missing tool'), '', '')
@@ -26,9 +25,6 @@ function mock(t, words) {
     })
     return { stdin }
   })
-  syncBuiltinESMExports()
-  t.after(() => { call.mock.restore(); syncBuiltinESMExports() })
-  return call
 }
 
 test('one layout request identifies a repeated reference split across lines without including the next column', async t => {
@@ -61,10 +57,7 @@ test('skips translation-only links, preserves cancellation and degrades graceful
   assert.equal(call.mock.callCount(), 1)
 })
 
-test('the four-page example maps every cross-reference to a compact PDF text region', {
-  skip: !/-tsv\b/.test(childProcess.spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr) ||
-    childProcess.spawnSync('pdftoppm', ['-v']).status !== 0,
-}, async () => {
+test('the four-page example maps every cross-reference to a compact PDF text region', async () => {
   const data = readFileSync(new URL('../scripts/fixture/references.pdf', import.meta.url))
   const pages = await pdfLayout(data, 4)
   const { links } = references({ layout: { pages } })

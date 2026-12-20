@@ -1,0 +1,5 @@
+# Preserve the vendored distribution byte-for-byte on Windows.
+lib/vendor/pdfium/index.js -text linguist-vendored
+lib/vendor/pdfium/pdfium.wasm binary
+lib/vendor/pdfium/LICENSE.md -text
+lib/vendor/pdfium/THIRD_PARTY_NOTICES.md -text

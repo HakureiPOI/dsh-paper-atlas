@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
-import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import { mockPdfTool } from './mock-pdf-tool.js'
 import { pdfLinks } from '../lib/pdf-links.js'
 
 const pdf = Buffer.from('%PDF-1.4 example')
@@ -19,7 +18,7 @@ const pages = [
 ]
 
 function mockXML(t, lines) {
-  const mock = t.mock.method(childProcess, 'execFile', (_command, _args, _options, done) => {
+  return mockPdfTool(t, (_command, _args, _options, done) => {
     const stdin = new PassThrough()
     stdin.once('finish', () => {
       if (lines) done(null, lines.join('\n'), '')
@@ -27,9 +26,6 @@ function mockXML(t, lines) {
     })
     return { stdin }
   })
-  syncBuiltinESMExports()
-  t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
-  return mock
 }
 
 const page = n => '<page number="' + n + '" position="absolute" top="0" left="0" height="1000" width="800">'

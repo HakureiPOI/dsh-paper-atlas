@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,8 +7,6 @@ import { Notebook } from '../lib/notebook.js'
 import { editLayout } from '../lib/layout-editor.js'
 import { renderHtml } from '../lib/export.js'
 
-const poppler = { skip: !spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr?.includes('-tsv') ||
-  spawnSync('pdftoppm', ['-v']).status !== 0 }
 const fixture = file => readFileSync(new URL('../scripts/fixture/' + file, import.meta.url), 'base64')
 
 function session(t) {
@@ -23,7 +20,7 @@ function edit(book, page, index, operation, fields) {
     revision: book.doc.layout.edit?.revision ?? null, action: 'layout-edit', ...fields })
 }
 
-test('layout edits move annotations, recalculate chapter and glossary progress and preserve newer comments', poppler, async t => {
+test('layout edits move annotations, recalculate chapter and glossary progress and preserve newer comments', async t => {
   const create = session(t)
   const book = create()
   await book.open({ kind: 'pdf', data: fixture('lora.pdf') })
@@ -60,7 +57,7 @@ test('layout edits move annotations, recalculate chapter and glossary progress a
   assert.ok(reopened.view().chapters.every(c => c.done === c.total))
 })
 
-test('manual roles survive repeated structured imports and undo cannot reintroduce removed source data', poppler, async t => {
+test('manual roles survive repeated structured imports and undo cannot reintroduce removed source data', async t => {
   const book = session(t)()
   const input = { kind: 'pdf', data: fixture('technical.pdf') }
   const companion = { format: 'HTML', data: fixture('technical-source.html') }

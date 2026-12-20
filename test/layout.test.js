@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import { mockPdfTool } from './mock-pdf-tool.js'
 import { pdfLayout } from '../lib/layout.js'
 
 const pdf = Buffer.from('%PDF-1.4 mock')
@@ -30,7 +29,7 @@ function mockLayout(t, pages, inks = []) {
     }
     return Buffer.concat([Buffer.from('P5\n150 200\n255\n'), gray])
   })
-  const mock = t.mock.method(childProcess, 'execFile', (_command, args, _opts, done) => {
+  return mockPdfTool(t, (_command, args, _opts, done) => {
     const stdin = new PassThrough()
     stdin.once('finish', () => {
       const first = Number(args[args.indexOf('-f') + 1]), last = Number(args[args.indexOf('-l') + 1])
@@ -38,9 +37,6 @@ function mockLayout(t, pages, inks = []) {
     })
     return { stdin }
   })
-  syncBuiltinESMExports()
-  t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
-  return mock
 }
 
 test('a natural paragraph has its own line rectangles and the next column follows the left column', async t => {
@@ -101,10 +97,7 @@ test('running matter and figure labels are absent from prose, while author metad
   assert.ok(table.crop.w < .46 && table.crop.y > .48 && table.crop.y + table.crop.h < .61)
 })
 
-test('uncaptioned vector artwork is retained as a crop between natural paragraphs', {
-  skip: !/-tsv\b/.test(childProcess.spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr) ||
-    childProcess.spawnSync('pdftoppm', ['-v']).status !== 0,
-}, async () => {
+test('uncaptioned vector artwork is retained as a crop between natural paragraphs', async () => {
   const bytes = readFileSync(new URL('../scripts/fixture/lora.pdf', import.meta.url))
   const [{ rows, aspect }] = await pdfLayout(bytes, 1)
   assert.ok(Math.abs(aspect - 560 / 756) < .001)

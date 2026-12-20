@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { prepareArticle } from '../lib/article.js'
@@ -86,10 +85,7 @@ test('pasted Markdown with no PDF geometry maps section, equation, listing, capt
   assert.deepEqual(links['1-1'].en.map(hit => hit.targets), [['1-2'], ['1-3'], ['1-4'], ['1-5'], ['1-7']])
 })
 
-test('reference PDF includes working figure, section, table, equation, algorithm and bibliography targets', {
-  skip: !spawnSync('pdftotext', ['-h'], { encoding: 'utf8' }).stderr?.includes('-tsv') ||
-    spawnSync('pdftoppm', ['-v']).status !== 0,
-}, async () => {
+test('reference PDF includes working figure, section, table, equation, algorithm and bibliography targets', async () => {
   const paper = { paper: { pdf: true, pageCount: 4, pages: [] } }
   await prepareArticle(paper, readFileSync(new URL('../scripts/fixture/references.pdf', import.meta.url)))
   const { targets, links } = references(paper)

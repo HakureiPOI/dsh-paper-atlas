@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
-import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import { mockPdfTool } from './mock-pdf-tool.js'
 import { parsePaper } from '../lib/paper.js'
 import { renderPdfPage } from '../lib/pdf.js'
 
@@ -12,7 +11,7 @@ const row = (level, line, left, top, width, height, text) =>
   [level, 1, 0, 0, line, 0, left, top, width, height, 100, text].join('\t')
 
 function mockPoppler(t, tsv, raster = png) {
-  const mock = t.mock.method(childProcess, 'execFile', (_command, args, options, done) => {
+  return mockPdfTool(t, (_command, args, options, done) => {
     const stdin = new PassThrough()
     stdin.once('finish', () => {
       const result = args.includes('-png') ? raster : tsv
@@ -21,12 +20,6 @@ function mockPoppler(t, tsv, raster = png) {
     })
     return { stdin }
   })
-  syncBuiltinESMExports()
-  t.after(() => {
-    mock.mock.restore()
-    syncBuiltinESMExports()
-  })
-  return mock
 }
 
 test('rejects invalid or cancelled requests before Poppler or fetch can run', async t => {

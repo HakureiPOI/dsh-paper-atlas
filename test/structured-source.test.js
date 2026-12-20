@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,9 +11,6 @@ import { parseHtml } from '../lib/structure/html.js'
 import { sourceDocument, parseLatex } from '../lib/structure/latex.js'
 import { readStructure, sourceId } from '../lib/structure/index.js'
 
-const tsv = spawnSync('pdftotext', ['-h'], { encoding: 'utf8', timeout: 3000 })
-const raster = spawnSync('pdftoppm', ['-v'], { timeout: 3000 })
-const layout = { skip: raster.status === 0 && /-tsv\b/.test(tsv.stderr) ? false : '需要 Poppler 和 TSV' }
 const fixture = file => readFileSync(new URL('../scripts/fixture/' + file, import.meta.url))
 const pdf = fixture('technical.pdf')
 const html = fixture('technical-source.html').toString()
@@ -160,7 +156,7 @@ test('missing layout, invalid IDs and disabled smart parsing skip all supplement
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('source with a changed value, procedure or formula retains the corresponding PDF crops', layout, async t => {
+test('source with a changed value, procedure or formula retains the corresponding PDF crops', async t => {
   const book = notebook(t)
   const sample = html.replace('87 mm', '98765 mm').replace(/<pre>[\s\S]*?<\/pre>/, '<pre>print new message</pre>')
     .replace('w_i x_i', 'w_i y_i')
@@ -172,7 +168,7 @@ test('source with a changed value, procedure or formula retains the correspondin
   }
 })
 
-test('arXiv uses the official HTML first, preserves PDF positions, notes, and translation keys across reloads', layout, async t => {
+test('arXiv uses the official HTML first, preserves PDF positions, notes, and translation keys across reloads', async t => {
   const book = notebook(t)
   const mock = t.mock.method(globalThis, 'fetch', async url => new Response(url.includes('/pdf/') ? pdf : html))
   await book.open(local)
@@ -209,7 +205,7 @@ test('arXiv uses the official HTML first, preserves PDF positions, notes, and tr
   assert.equal(book.smart, false)
 })
 
-test('arXiv falls through to compressed LaTeX and then to PDF without interrupting the import', layout, async t => {
+test('arXiv falls through to compressed LaTeX and then to PDF without interrupting the import', async t => {
   const book = notebook(t)
   const mock = t.mock.method(globalThis, 'fetch', async url => {
     if (url.includes('/pdf/')) return new Response(pdf)
@@ -230,7 +226,7 @@ test('arXiv falls through to compressed LaTeX and then to PDF without interrupti
   assert.equal(row(book.doc, 1, 6).structured, undefined)
 })
 
-test('local HTML and LaTeX are opt-in, escaped on export, and never start remote requests', layout, async t => {
+test('local HTML and LaTeX are opt-in, escaped on export, and never start remote requests', async t => {
   const book = notebook(t)
   const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('unexpected network'))
   const sample = html.replace('North', '&lt;img src=x onerror=never()&gt;').replace('<body>', '<body><script>bad()</script>')
