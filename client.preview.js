@@ -112,6 +112,33 @@ window.__ModuleLoader__.load({
         blob ? resolve(blob) : reject(Error('无法导出图片')), 'image/png'))
     }
 
+    // Use the same matched source that is displayed and searched in the reader.
+    // Never silently substitute a figure caption for its data.
+    function passage(row, caption, cellRow, context) {
+      const block = row?.structured
+      if (!block?.text || block.kind === 'heading') {
+        const text = row?.text || caption || ''
+        return row?.kind === 'figure'
+          ? { text: text || '原图', notice: '仅有图注或编号，未附原图。需要读图时，请先复制原图并粘贴到对话。' }
+          : { text }
+      }
+      const title = { table: '表', equation: '式', algorithm: '算法' }[block.kind]
+      const prefix = title + (block.num ? ' ' + block.num : '')
+      const lines = block.cells && block.text.split('\n')
+      const selected = cellRow > 0 && lines?.[cellRow]
+      const label = block.kind === 'algorithm' ? row.text.split('\n')[0] : block.cells && caption
+      const header = [prefix, label && label.slice(0, 180)].filter(Boolean).join('　') + '\n'
+      const limit = 2500 - header.length
+      let text = block.text
+      if (text.length > limit) {
+        if (selected) text = lines[0] + '\n[…]\n' + selected
+        if (text.length > limit) text = text.slice(0, limit - 4).replace(/[\uD800-\uDBFF]$/, '') + '\n[…]'
+      }
+      const nearby = context?.kind === 'body' && !block.cells && text.length + 80 < limit
+        ? '\n\n' + context.text.slice(0, Math.min(360, limit - text.length - 2)) : ''
+      return { text: header + text + nearby, selected, structured: true }
+    }
+
     function components({ btn, icon, glyph, typeset, Illustration, saveFile }) {
       function copyOf(item, model) {
         const target = model.targets[item.id]
@@ -143,7 +170,9 @@ window.__ModuleLoader__.load({
       }
       function Actions({ item, model, jump, pinned }) {
         const target = model.targets[item.id]
-        const source = copyOf(item, model).row.text || target?.label || '原图'
+        const caption = copyOf(item, model).row
+        const citation = passage(item.row, caption.text || target?.label, null, model.byId.get(item.number + '-' + (item.i + 1))?.row)
+        const source = citation.text || '原图'
         const label = target?.label || '选中段落'
         async function image(download) {
           try {
@@ -160,7 +189,7 @@ window.__ModuleLoader__.load({
           catch { model.flash('剪贴板不可用，请选中文本复制。') }
         }
         return h('div', { className: 'pa-ref-actions' },
-          btn(h(Fragment, null, glyph('ask'), '追问'), () => model.ask('请解释' + label + '在文中的作用。', item.number, null, source),
+          btn(h(Fragment, null, glyph('ask'), '追问'), () => model.ask('请解释' + label + '在文中的作用。', item.number, null, source, citation.notice),
             { className: 'pa-quiet', title: '将问题与出处加入输入框' }),
           btn('复制', copy, { className: 'pa-quiet', title: '复制引用文本' }),
           item.row.crop && icon('copy', '复制原图', () => image(false)),
@@ -216,6 +245,6 @@ window.__ModuleLoader__.load({
       }
       return { Preview, Body, Actions, Text, copyOf }
     }
-    return { styles, components, usePreview }
+    return { styles, components, usePreview, passage }
   },
 })

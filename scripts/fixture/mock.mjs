@@ -38,7 +38,31 @@ const bilingual = [
   ],
 ]
 
+// A deterministic second exercise, only when the evidence actually contains
+// both stations, their units, and the matched formula from technical-source.tex.
+function rainfall(pages) {
+  const table = pages.find(p => /Station\s+Count\s+Maximum\s+North\s+120\s+87 mm\s+South\s+116\s+63 mm/.test(p.text))
+  const formula = pages.find(p => p.text.includes('\\frac{\\sum_{i=1}^n w_i x_i}'))
+  if (!table || !formula) return
+  return {
+    overview: '本地演示 · 北站的最大观测值更高，它的平均降雨量也更大吗？先读表 1，再看式（1）如何利用每次观测的权重。',
+    sections: [{
+      title: '表 1 能支持什么结论？', page: table.number, quote: 'North 120 87 mm',
+      body: '北站 120 次观测的最大值是 87 mm，南站 116 次观测的最大值是 63 mm。两站的最大值相差 24 mm。表中缺少每次的观测值和权重，无法据此比较加权平均值。',
+      inference: '两站的观测次数不同。如果缺测集中在雨季，比较结果可能受影响。表中没有缺测时段，无法证实这种影响。',
+    }, {
+      title: '为什么要除以权重之和？', page: formula.number, quote: '\\frac{\\sum_{i=1}^n w_i x_i}{\\sum_{i=1}^n w_i}',
+      body: '式（1）用非负权重分配观测值的贡献。若每个权重同时翻倍，分子和分母也同时翻倍，结果保持不变。',
+      steps: ['把每个观测值与它的权重相乘，累加得到分子。', '把权重相加，检查总和是否大于零。', '总和为零时停止计算，否则用分子除以总和。'],
+      example: '假设两次读数为 10 和 20，权重为 1 和 3。加权结果为 (10 × 1 + 20 × 3) ÷ 4 = 17.5。等权结果为 15。',
+    }],
+    questions: [{ question: '仅凭两站最大值，能判断哪一站平均降雨更多吗？', section: 1 }],
+  }
+}
+
 function guide({ pages }) {
+  const example = rainfall(pages)
+  if (example) return example
   const { number: page, text } = pages[0]
   const english = text.includes('LoRA represents this update as the product of two smaller matrices')
   if (!english && !text.includes('LoRA 用两个小矩阵的乘积表示这个更新量')) {
@@ -54,15 +78,17 @@ function guide({ pages }) {
       {
         title: '小矩阵如何改动大矩阵',
         body: '把两个矩阵相乘，内侧的维度 r 被求和消去，外侧的两个 4096 留下。因此计算得到的更新量能直接加到原权重上。',
-        page, quote: english ? 'Ignoring the scaling factor and bias, we write ΔW = BA.' : '忽略缩放系数和偏置，记 ΔW = BA。',
+        page, quote: english ? 'Ignoring the scaling factor and bias, we write ΔW = BA.' : 'LoRA 用两个小矩阵的乘积表示这个更新量。',
+        example: '令 r = 2，4096 × 2 和 2 × 4096 两个矩阵共有 16,384 个参数。',
+        inference: '秩很小时，更新可能不足以表达复杂的任务变化。',
         steps: ['冻结 W0，保留原来的 4096 × 4096 个参数。', '训练 B 和 A，共有 2 × 4096 × r 个参数。', '相乘得到 ΔW，再与 W0 相加。'],
       },
       {
-        title: '参数省了，显存也同比例下降吗？', body: memory(), page,
+        title: '参数省了，显存也同比例下降吗？', body: memory(), page: pages.at(-1).number,
         quote: english ? 'GPU memory use during training does not scale directly with the fraction of trainable parameters.' : '可训练参数的比例不能直接代表训练显存的比例。',
       },
     ],
-    questions: ['把秩从 8 改成 16，可训练参数如何变化？', '比较训练显存时应该固定哪些条件？'],
+    questions: [{ question: '把秩从 8 改成 16，可训练参数如何变化？', section: 1 }, { question: '比较训练显存时应该固定哪些条件？', section: 2 }],
     quiz: [{
       question: '当 r = 8 时，A 和 B 合计有多少个可训练参数？',
       choices: ['32,768', '65,536', '16,777,216'], answer: 1,

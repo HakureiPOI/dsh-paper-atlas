@@ -1,4 +1,9 @@
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { parsePaper } from '../lib/paper.js'
+import { prepareArticle } from '../lib/article.js'
+import { applyStructure, readStructure } from '../lib/structure/index.js'
 import assert from 'node:assert/strict'
 import { analyzePaper, analyzeTurn, extractPaper, extractTurn, requestCompletion, requestCompletionResult } from '../lib/analysis.js'
 
@@ -28,6 +33,7 @@ function host(output, finish = 'stop') {
             yield { type: 'text-delta', index: 1, text: 'partial' }
             yield { type: 'block-end', index: 1, block: { type: 'text', text: text.slice(0, 12) } }
             yield { type: 'text-delta', index: 2, text: text.slice(12) }
+            yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } }
             if (finish) yield { type: 'finish', reason: { kind: finish } }
           },
         }
@@ -87,12 +93,13 @@ test('drops fabricated quotes, invalid steps and invalid quiz items, caps valid 
 
 test('falls back to real text when output is malformed, too large, incomplete or cites an absent page', async () => {
   const wrongPage = { ...guide, sections: [{ ...section, page: 1 }] }
-  for (const ctx of [host(wrongPage), host({ ...guide, questions: [{}] }), host('bad JSON'), host('a'.repeat(35000)),
+  for (const ctx of [host(wrongPage), host({ ...guide, sections: [{}] }), host('bad JSON'), host('a'.repeat(35000)),
     host(guide, 'error'), host(guide, 'max-tokens'), host(guide, null), null]) {
     const result = await analyzePaper(ctx, 'live', paper)
     assert.equal(result.fallback, true)
     assert.ok(result.reason)
-    assert.equal(result.overview, '测试数据分两组。')
+    assert.equal(result.sections[0].body, '测试数据分两组。')
+    assert.notEqual(result.overview, result.sections[0].body)
     assert.equal(result.sections[1].page, 7)
     assert.equal(result.quiz, undefined)
   }
@@ -168,4 +175,188 @@ test('aborting releases the caller even when the model provider does not respond
   const pending = analyzePaper(ctx, 'live', paper, controller.signal)
   controller.abort()
   await assert.rejects(pending, { name: 'AbortError' })
+})
+
+test('explicit authorization pins the model and usage is reported once per stream', async () => {
+  const ctx = host(guide)
+  let calls = 0
+  const usage = []
+  const options = {
+    route: { provider: 'approved', model: 'approved-model' },
+    onStream() { calls++; return u => usage.push(u) },
+  }
+  await analyzePaper(ctx, 'live', paper, undefined, options)
+  await analyzeTurn(ctx, 'live', paper, turn, undefined, options)
+  assert.equal(calls, 2)
+  assert.deepEqual(usage, Array(2).fill({ inputTokens: 60, outputTokens: 20 }))
+  assert.equal(ctx.route.provider, 'approved')
+  assert.equal(ctx.route.model, 'approved-model')
+  assert.equal((await analyzePaper(ctx, 'live', paper, undefined, { previous: guide, ...options })).fallback, true)
+  assert.equal(calls, 2, 'asking to repair an intact guide must not incur any calls')
+})
+
+test('one invalid page or malformed question does not destroy the supported explanation', async () => {
+  const good = { ...section, example: '将六项观测分成两组，每组三项。', inference: '各组规模仍需核实。' }
+  const output = { ...guide, sections: [{ title: '样本', body: '人数没有给出。', page: 12 }, good],
+    questions: [{ question: '错误章节？', section: 1 }, { question: '分组有何依据？', section: 2 }] }
+  const guide2 = await analyzePaper(host(output), 'live', paper)
+  assert.deepEqual(guide2.sections, [good])
+  assert.deepEqual(guide2.quiz, guide.quiz)
+  assert.deepEqual(guide2.questions, guide.questions)
+  assert.deepEqual(guide2.questionSources, [{ page: 2, quote: section.quote }])
+  assert.deepEqual(guide2.repair, [{ title: '样本' }])
+  assert.ok(guide2.warnings.length)
+  const badQuestions = await analyzePaper(host({ ...guide, questions: [{}] }), 'live', paper)
+  assert.deepEqual(badQuestions.sections, [section])
+  assert.ok(badQuestions.questions.length)
+  assert.equal(badQuestions.questionSources[0].quote, section.quote)
+})
+
+test('empty praise does not pass the section check even with an invented quotation', async () => {
+  const ctx = host({ overview: '重要。', sections: [{ title: '结果', body: '方法好。', page: 2, quote: '不存在' }], questions: ['为什么？'] })
+  const result = await analyzePaper(ctx, 'live', paper)
+  assert.equal(result.fallback, true)
+  assert.ok(result.sections[0].body.includes('测试数据'))
+})
+
+test('manual repair is limited to known target pages and cannot overwrite accepted work', async () => {
+  const initial = { ...guide, sections: [
+    { ...section, quote: '错误引文' }, { title: '记录', body: '重要。', page: 2 },
+    { title: '实验', page: 7, body: '论文报告均值为 5。', quote: '均值为 5。' },
+  ] }
+  const previous = await analyzePaper(host(initial), 'live', paper)
+  const original = structuredClone(previous)
+  assert.equal(previous.repair.length, 2)
+  assert.equal(previous.sections[0].evidenceMissing, true)
+  const ctx = host({ overview: '无效', questions: ['错误'], sections: [
+    { id: 1, page: 2, quote: section.quote, body: '尝试改写。' },
+    { id: 2, page: 2, title: '记录', body: '摘要说明样本被分为两组。', quote: section.quote },
+    { id: 3, page: 7, title: '非法追加', body: '原文没有给出这个说法。' },
+  ] })
+  let calls = 0
+  const result = await analyzePaper(ctx, 'live', paper, undefined, { previous, onStream() { calls++ } })
+  assert.equal(calls, 1)
+  assert.deepEqual(input(ctx).pages.map(p => p.number), [2])
+  assert.equal(input(ctx).targets[0].body, section.body)
+  assert.equal(JSON.stringify(input(ctx)).includes(initial.sections[2].body), false)
+  assert.deepEqual(previous, original)
+  assert.deepEqual(result.sections.slice(0, 2), [section, previous.sections[1]])
+  assert.equal(result.sections[2].title, '记录')
+  assert.equal(result.sections.length, 3)
+  assert.equal(result.repair, undefined)
+  assert.equal(result.warnings, undefined)
+  for (const key of ['overview', 'questions', 'quiz']) assert.deepEqual(result[key], previous[key])
+
+  const bad = host({ sections: [{ id: 1, page: 2, quote: '编造' }, { id: 2, page: 7, quote: section.quote }] })
+  assert.equal((await analyzePaper(bad, 'live', paper, undefined, { previous })).fallback, true)
+  const some = host({ sections: [{ id: 1, page: 2, quote: section.quote }] })
+  const partial = await analyzePaper(some, 'live', paper, undefined, { previous })
+  assert.equal(partial.repair.length, 1)
+  assert.deepEqual(partial.sections[0], section)
+  assert.deepEqual(previous, original)
+})
+
+test('an unlinked guide excerpt remains available to the note but is not evidence from the paper', async () => {
+  const question = '论文《示例论文》 [PaperAtlas:0123456789abcdef01234567:p0]\n导读节选\n「示例导读内容」\n原文支持吗？'
+  const ctx = host({ title: '出处', kind: 'question', body: '尚需核实。', page: null, quote: '示例导读内容' })
+  const result = await analyzeTurn(ctx, 'live', paper, { question, answer: '尚需核实。' })
+  assert.deepEqual(input(ctx).pages, [])
+  assert.equal(input(ctx).question, '原文支持吗？')
+  assert.equal(input(ctx).guideExcerpt, '示例导读内容')
+  assert.equal(result.quote, undefined)
+})
+
+test('sample key sections, retain page endings and stay within the 36,000 character budget', async () => {
+  const pages = Array.from({ length: 12 }, (_, i) => ({
+    number: i + 1, text: 'a'.repeat(3250) + ' Important conclusion ' + i + '.',
+  }))
+  const ctx = host(guide)
+  const result = await analyzePaper(ctx, 'live', { ...paper, pages })
+  assert.equal(result.coverage.partial, true)
+  assert.ok(input(ctx).pages.every((p, i) => p.text.includes('Important conclusion ' + i + '.')))
+  assert.ok(result.coverage.characters <= 36000)
+  const many = Array.from({ length: 120 }, (_, i) => ({ number: i + 1, text: 'Background notes.' }))
+  many[43].text = '5. Results\nThe key difference is 78 percent.'
+  many[86].text = 'Threats to validity\nNot tested in cold weather.'
+  await analyzePaper(ctx, 'live', { ...paper, pages: many })
+  const titles = input(ctx).pages.map(p => p.number)
+  assert.equal(titles.length, 40)
+  assert.ok(titles.includes(44))
+  assert.ok(titles.includes(87))
+})
+
+test('local reading follows headings and ends the excerpt at a sentence, not inside a word', () => {
+  const long = 'The mean is a useful statistic. '.repeat(30)
+  const local = extractPaper({ pages: [{ number: 1, text: 'Title\nAbstract\n' + long + '\nMethods\nRead daily.' }] })
+  assert.equal(local.overview, 'Abstract · Methods')
+  assert.match(local.sections[0].body, /statistic\.$/)
+  assert.ok(local.sections[0].body.length <= 480)
+  assert.equal(local.sections[1].body, 'Read daily.')
+})
+
+test('technical blocks retain cells, formulae and algorithm order without unaligned or hidden text', async () => {
+  const rows = [
+    { kind: 'meta', text: 'never-send author name' },
+    { kind: 'equation', text: 'flattened fraction', structured: { kind: 'equation', text: '\\frac{a}{b}' } },
+    { kind: 'algorithm', text: 'Algorithm 1\nflattened code', structured: { kind: 'algorithm', text: 'for i\n  add value' } },
+    { kind: 'figure', text: 'image noise' },
+    { kind: 'caption', text: 'Table 1: Rain.' },
+    { kind: 'figure', text: '', structured: { kind: 'table', text: 'Station\tCount\tMaximum\nNorth\t120\t87 mm' } },
+  ]
+  const layout = { geometry: true, pages: [{ number: 2, rows }, { number: 8, rows: [{ kind: 'body', text: 'out of range' }] }] }
+  const ctx = host({ ...guide, sections: [{ ...section, quote: 'North 120 87 mm' }] })
+  const result = await analyzePaper(ctx, 'live', paper, undefined, { layout })
+  const first = input(ctx).pages[0].text
+  assert.match(first, /Station\tCount\tMaximum\nNorth\t120\t87 mm/)
+  assert.match(first, /\\frac\{a\}\{b\}/)
+  assert.match(first, /Algorithm 1\nfor i\n  add value/)
+  assert.doesNotMatch(JSON.stringify(input(ctx)), /never-send|flattened|image noise|out of range/)
+  assert.equal(result.sections[0].quote, 'North 120 87 mm')
+  assert.equal(result.coverage.structured, 3)
+  assert.equal(result.coverage.images, 1)
+  rows.unshift({ kind: 'body', text: 'long text '.repeat(400) })
+  const question = '论文《示例论文》 第 2 页 [PaperAtlas:0123456789abcdef01234567:p2]\n原文节选\n「North 120 87 mm」\n说明什么？'
+  await analyzeTurn(ctx, 'live', paper, { page: 2, question, answer: '见表。' }, undefined, { layout })
+  assert.match(input(ctx).pages[0].text, /Station\tCount\tMaximum\nNorth\t120\t87 mm/)
+  assert.ok(input(ctx).pages[0].text.length <= 3200)
+  assert.equal(input(ctx).pages.length, 1)
+})
+
+test('aligned technical PDF passes the same two equations, procedure and table to the guide and note', async t => {
+  const help = spawnSync('pdftotext', ['-h'], { encoding: 'utf8', timeout: 3000 })
+  if (help.status !== 0 || !/-tsv\b/.test(help.stderr)) return t.skip('需要带 TSV 支持的 Poppler')
+  const fixture = file => readFileSync(new URL('../scripts/fixture/' + file, import.meta.url))
+  const pdf = fixture('technical.pdf')
+  const signal = AbortSignal.timeout(15000)
+  const doc = { paper: await parsePaper({ kind: 'pdf', data: pdf.toString('base64') }, { onPdf() {}, signal }) }
+  const rawPages = doc.paper.pages
+  await prepareArticle(doc, pdf, signal)
+  const companion = { format: 'LaTeX', data: fixture('technical-source.tex').toString('base64') }
+  applyStructure(doc, await readStructure(doc, { kind: 'pdf', companion }, null, signal, rawPages))
+  const options = { layout: doc.layout }
+  const ctx = host({ ...guide, sections: [{ ...section, quote: 'North 120 87 mm' }] })
+  const result = await analyzePaper(ctx, 'live', doc.paper, signal, options)
+  assert.deepEqual(result.coverage.pages, [1, 2])
+  assert.equal(result.coverage.structured, 4)
+  const [p1, p2] = input(ctx).pages
+  assert.match(p1.text, /\\frac\{\\sum/)
+  assert.match(p1.text, /\\Return/)
+  assert.match(p2.text, /\\forall/)
+  assert.match(p2.text, /North\t120\t87 mm\nSouth\t116\t63 mm/)
+  assert.doesNotMatch(p1.text, /\\documentclass|\\begin\{document\}/)
+  assert.equal(result.sections[0].quote, 'North 120 87 mm')
+  const notes = host({ title: '降水读数', kind: 'discussion', body: '北站最大值为 87 mm。', page: 2, quote: 'North 120 87 mm' })
+  const note = await analyzeTurn(notes, 'live', doc.paper, { page: 2, question: '读数如何？', answer: '见表。' }, signal, options)
+  assert.deepEqual(input(notes).pages, [p2])
+  assert.equal(note.quote, 'North 120 87 mm')
+})
+
+test('a cell beyond the discussion budget is sent with its table header and no unrelated pages', async () => {
+  const text = 'Station\tMaximum\n' + 'A station\t20 mm\n'.repeat(240) + 'North\t87 mm'
+  const rows = [{ kind: 'figure', text: '', structured: { kind: 'table', text } }]
+  const layout = { pages: [{ number: 2, rows }] }
+  const question = '论文《示例论文》 第 2 页 [PaperAtlas:0123456789abcdef01234567:p2]\n原文节选\n「87 mm」\n这个值是什么意思？'
+  const ctx = host({ title: '最大值', kind: 'discussion', body: '北站的最大值。', page: 2, quote: '87 mm' })
+  await analyzeTurn(ctx, 'live', paper, { page: 2, question, answer: '见表。' }, undefined, { layout })
+  assert.deepEqual(input(ctx).pages, [{ number: 2, text: 'Station\tMaximum\n[…]\nNorth\t87 mm' }])
 })

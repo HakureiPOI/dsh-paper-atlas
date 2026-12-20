@@ -33,7 +33,7 @@ export function apply(ctx) {
   const observe = observeTurns((id, question) => {
     const book = get(id)
     book.suggest(question)
-    return book.destination() ?? null
+    return book.captureTarget(question)
   }, (id, turn, target) => books.get(id)?.capture(turn, target))
   ctx.on('session/event', (session, event) => {
     try { observe(session, event) }
@@ -68,6 +68,7 @@ export function apply(ctx) {
       }
       const book = get(id)
       if (input.action === 'state' && !input.summary) await book.indexArticle()
+      else if (input.action === 'model-plan') return send(200, await book.models.plan(input))
       else if (input.action === 'annotate') await book.annotate(input)
       else if (input.action === 'open') await book.open(input)
       else if (input.action === 'layout-preview') return send(200, await editLayout(book, input))
@@ -88,8 +89,9 @@ export function apply(ctx) {
       } else if (input.action === 'export') {
         if (!book.doc || input.paper !== book.doc.paper.id) throw new Error('请重新选择论文。')
         const doc = book.doc
-        const options = { includeTranscript: input.includeTranscript === true }
+        const options = { scope: input.scope, includeTranscript: input.includeTranscript === true }
         if (input.format !== 'html') return send(200, { content: renderMarkdown(doc, options) })
+        if (input.scope === 'handwritten') return send(200, { content: renderHtml(doc, options) })
         if (input.includeImages === true) options.pageImages = book.reading.exportImages()
         if (input.includeFigures === true) options.figureImages = await book.reading.figures(input, options.pageImages)
         if (doc !== book.doc) throw new Error('论文已切换，请重新导出。')

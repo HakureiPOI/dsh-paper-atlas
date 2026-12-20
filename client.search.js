@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({
     `
     const pageSize = 12
     function components({ btn, icon }) {
-      function Panel({ query, change, scope, setScope, kind, setKind, translated, current, hits, visit, step, children }) {
+      function Panel({ query, change, scope, setScope, kind, setKind, translated, current, hits, visit, step, close }) {
         const [page, setPage] = useState(0)
         const [open, expand] = useState(true)
         const root = useRef()
@@ -138,6 +138,17 @@ window.__ModuleLoader__.load({
           else root.current.scrollTop = 0
         }, [current, active, open])
         const hasQuery = !!query.trim()
+        function navigate(delta) {
+          if (!count) return
+          expand(false)
+          step(delta)
+        }
+        function select(hit) {
+          // Keep Enter / Shift+Enter and Escape available after removing the result buttons.
+          root.current.querySelector('input').focus({ preventScroll: true })
+          expand(false)
+          visit(hit)
+        }
         return h('section', { className: 'pa-search', ref: root, role: 'search', 'aria-label': '论文全文搜索' },
           h('div', { className: 'pa-find' },
             h('input', { type: 'search', 'aria-label': '搜索原文和已译文字', autoFocus: true, placeholder: '搜索原文和已译文字',
@@ -145,11 +156,13 @@ window.__ModuleLoader__.load({
               onKeyDown: e => {
                 if (e.nativeEvent.isComposing || e.key !== 'Enter') return
                 e.preventDefault()
-                step(e.shiftKey ? -1 : 1)
+                navigate(e.shiftKey ? -1 : 1)
               } }),
             h('span', { className: 'pa-muted', role: 'status' }, current >= 0 ? (current + 1) + ' / ' + count : count + ' 段'),
             icon(open ? 'minus' : 'plus', open ? '收起结果' : '展开结果', () => expand(!open), { 'aria-expanded': open }),
-            children),
+            h('div', { className: 'pa-actions' },
+              icon('prev', '上一处', () => navigate(-1), { disabled: !count }),
+              icon('next', '下一处', () => navigate(1), { disabled: !count }), icon('close', '关闭搜索', close))),
           open && h(Fragment, null,
             h('div', { className: 'pa-options' },
               h('div', { className: 'pa-cluster', role: 'group', 'aria-label': '检索范围' },
@@ -165,7 +178,7 @@ window.__ModuleLoader__.load({
                   h('small', null, '第 ' + item.number + ' 页 · ' + [...new Set(parts.map(p => sources[p.type]))].join(' / '),
                     h('span', null, heading)),
                   ...parts.map(p => h('span', { key: p.field, lang: p.lang }, snippet(p)))),
-                () => visit(hits[active * pageSize + i]), { key: item.id, 'aria-current': active * pageSize + i === current ? 'location' : undefined }))),
+                () => select(hits[active * pageSize + i]), { key: item.id, 'aria-current': active * pageSize + i === current ? 'location' : undefined }))),
             pages > 1 && h('div', { className: 'pa-result-pages' },
               icon('prev', '上一组结果', () => setPage(active - 1), { disabled: !active }),
               (active + 1) + ' / ' + pages,

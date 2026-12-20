@@ -57,7 +57,12 @@ function mount(t) {
     return result
   }
 
-  function turn(n, question, answer, { session = 'alpha', reason = 'completed', interrupted, source = 'user' } = {}) {
+  api.confirmed = async (task, fields, code = 200) => {
+    const { consent } = await api('model-plan', { ...fields, task })
+    return api(task, { maxRepairs: 4, ...fields, consent }, code)
+  }
+
+  function beginTurn(n, question, answer, { session = 'alpha', reason = 'completed', interrupted, source = 'user' } = {}) {
     const target = sessions.get(session)
     let seq = n * 10
     const emit = (type, data) => listeners.get('session/event')(target, { type, data, seq: ++seq, time: 100000 + seq })
@@ -65,12 +70,14 @@ function mount(t) {
     emit('turn/start', { turn: n })
     emit('user/message', { role: 'user', source: { kind: 'runtime-context' }, content: [text('背景注入')] })
     emit('user/message', { role: 'user', source: { kind: source }, content: [text(question)] })
-    emit('tool/result', { content: [text('工具输出')] })
-    emit('assistant/message', {
-      turn: n, step: 1, interrupted,
-      message: { role: 'assistant', content: [{ type: 'reasoning', text: '隐藏内容' }, text(answer)] },
-    })
-    emit('turn/end', { turn: n, reason: { kind: reason } })
+    return () => {
+      emit('tool/result', { content: [text('工具输出')] })
+      emit('assistant/message', {
+        turn: n, step: 1, interrupted,
+        message: { role: 'assistant', content: [{ type: 'reasoning', text: '隐藏内容' }, text(answer)] },
+      })
+      emit('turn/end', { turn: n, reason: { kind: reason } })
+    }
   }
 
   function reopen() {
@@ -78,7 +85,8 @@ function mount(t) {
     sessions.set('alpha', { id: 'alpha', header: {} })
   }
   const emit = (type, data, seq) => listeners.get('session/event')(sessions.get('alpha'), { type, data, seq, time: 100000 + seq })
-  return { home, ctx, api, turn, reopen, emit }
+  const turn = (...args) => beginTurn(...args)()
+  return { home, ctx, api, turn, beginTurn, reopen, emit }
 }
 
 test('reuses a legacy session in place and understands old and new citation markers', async t => {
@@ -264,7 +272,8 @@ test('turning off automatic import while downloading wins even when recording an
   const { ctx, api, turn, reopen } = mount(t)
   const finish = deferredPaper(t)
   const { doc } = await api('open', article)
-  await api('settings', { auto: true, record: true, ai: true })
+  await api('settings', { auto: true, record: true })
+  await api.confirmed('enable-notes', { paper: doc.paper.id, limit: 5 })
   turn(1, '读 arXiv:1706.03762', '已取消的导入')
   assert.equal((await api('state')).importing, true)
   await api('settings', { auto: false })
@@ -274,7 +283,7 @@ test('turning off automatic import while downloading wins even when recording an
   assert.equal(state.error, '')
   assert.equal(state.auto, false)
   assert.equal(state.record, true)
-  assert.equal(state.ai, true)
+  assert.equal(state.noteAI, true)
   assert.deepEqual(state.doc, doc)
   assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
   reopen()
@@ -326,7 +335,7 @@ test('model results do not overwrite manual edits and pausing cancels queued wor
       },
     }
   })
-  await api('settings', { ai: true })
+  await api.confirmed('enable-notes', { paper, limit: 5 })
   turn(1, '提问一', '回答一')
   const pending = await api('state')
   assert.equal(pending.busy, 1)
@@ -376,9 +385,8 @@ test('guide generation and retrying a local note use the active session and surv
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }))
-  await api('settings', { ai: true })
-  await api('analyze', { paper })
-  await api('retry', { paper, id: note.id })
+  await api.confirmed('analyze', { paper })
+  await api.confirmed('retry', { paper, id: note.id })
   await setImmediate()
   assert.deepEqual(requests, ['alpha', 'alpha'])
   reopen()
@@ -390,6 +398,41 @@ test('guide generation and retrying a local note use the active session and surv
   assert.match((await api('export', { paper, format: 'html' })).content, /实验差异是多少？/)
 })
 
+test('repairing a guide requires a fresh, single-use grant and preserves the verified sections', async t => {
+  const { ctx, api } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const section = { title: '实验效果', body: '差异为 5。', page: 2, quote: '差异为 5。' }
+  let count = 0
+  ctx.llm.prepareCall.mock.mockImplementation(async config => ({
+    config,
+    async *stream() {
+      const output = count++ === 0 ? {
+        overview: '实验对比', sections: [section, { title: '研究目标', body: '作者比较两种方法。', page: 1 }],
+      } : { sections: [{ id: 1, quote: '比较两种方法。', page: 1 }] }
+      yield { type: 'text-delta', index: 0, text: JSON.stringify(output) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  await api('model-plan', { paper, task: 'supplement' }, 400)
+  await api.confirmed('analyze', { paper })
+  await setImmediate()
+  assert.equal((await api('state')).doc.guide.repair.length, 1)
+  await api('supplement', { paper }, 400)
+  const grant = await api('model-plan', { paper, task: 'supplement' })
+  const stale = await api('model-plan', { paper, task: 'supplement' })
+  assert.equal(count, 1)
+  await api('supplement', { paper, consent: grant.consent })
+  await setImmediate()
+  await api('supplement', { paper, consent: grant.consent }, 400)
+  await api('supplement', { paper, consent: stale.consent }, 400)
+  assert.equal(count, 2)
+  const { doc, usage } = await api('state')
+  assert.equal(usage.guide.calls, 2)
+  assert.deepEqual(doc.guide.sections[0], section)
+  assert.equal(doc.guide.sections[1].quote, '比较两种方法。')
+  assert.equal(doc.guide.repair, undefined)
+})
+
 const bilingualArticle = { kind: 'text', data: 'The sample was small.\n\n结果仍不确定。\fA second page.' }
 
 test('glossary edits are paper-local, survive restart, and never silently invalidate old translations', async t => {
@@ -397,8 +440,7 @@ test('glossary edits are paper-local, survive restart, and never silently invali
   const { doc } = await api('open', bilingualArticle)
   const paper = doc.paper.id
   const calls = translationCalls(ctx)
-  await api('settings', { ai: true })
-  await api('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await setImmediate()
   const term = { paper, en: 'sample', zh: '样本' }
   await api('save-term', term, 400)
@@ -414,7 +456,7 @@ test('glossary edits are paper-local, survive restart, and never silently invali
   assert.equal(calls.length, 1)
   assert.equal(saved.doc.translations[1][0].zh, '样品很小。')
   const refresh = { paper, refreshTerms: true }
-  await api('translate-article', refresh)
+  await api.confirmed('translate-article', refresh)
   await setImmediate()
   assert.equal(calls[1].input.segments.length, 1)
   calls[1].respond([])
@@ -422,7 +464,7 @@ test('glossary edits are paper-local, survive restart, and never silently invali
   calls[2].respond([])
   await setImmediate()
   assert.deepEqual((await api('state')).doc.translations, saved.doc.translations)
-  await api('translate-article', refresh)
+  await api.confirmed('translate-article', refresh)
   await setImmediate()
   calls[3].respond(['⟦PA0⟧很小。'])
   await setImmediate()
@@ -466,8 +508,7 @@ for (const mode of ['chapter', 'terminology']) {
     const { doc, chapters } = await api('open', bilingualArticle)
     const paper = doc.paper.id
     const calls = translationCalls(ctx)
-    await api('settings', { ai: true })
-    await api('translate-article', { paper })
+    await api.confirmed('translate-article', { paper })
     await setImmediate()
     calls[0].respond(['样品很小。', pairs[1].en, '第二页。'])
     await setImmediate()
@@ -475,7 +516,7 @@ for (const mode of ['chapter', 'terminology']) {
     if (refreshTerms) await api('save-term', { paper, en: 'sample', zh: '样本' })
     const targeting = refreshTerms ? { refreshTerms } : { chapter: chapters[0].id, replace: true }
     const before = await api('state')
-    await api('translate-article', { paper, ...targeting })
+    await api.confirmed('translate-article', { paper, ...targeting })
     await setImmediate()
     const failing = t.mock.method(Notebook.prototype, 'commit', () => { throw new Error('disk full') })
     calls[1].respond(refreshTerms ? ['⟦PA0⟧很小。'] : ['样本很小。', pairs[1].en, '另一页。'])
@@ -495,14 +536,13 @@ test('term refresh counts only affected passages, preserves annotations and leav
   const paper = start.doc.paper.id
   const [first, last] = start.chapters
   const calls = translationCalls(ctx, [{ inputTokens: 10, outputTokens: 4 }])
-  await api('settings', { ai: true })
-  await api('translate-article', { paper, chapter: first.id })
+  await api.confirmed('translate-article', { paper, chapter: first.id })
   await setImmediate()
   calls[0].respond(['引言', '湖水结冰。'])
   await setImmediate()
   await api('save-term', { paper, en: 'lake', zh: '湖泊' })
   await api('translate-article', { paper, chapter: first.id, refreshTerms: true }, 400)
-  await api('translate-article', { paper, refreshTerms: true })
+  await api.confirmed('translate-article', { paper, refreshTerms: true })
   await setImmediate()
   assert.deepEqual(calls[1].input.segments.map(s => s.text), ['The ⟦PA0⟧ froze.'])
   const annotated = await api('annotate', { paper, page: 1, source: 'text', i: 1, start: 4, end: 8,
@@ -522,7 +562,7 @@ test('term refresh counts only affected passages, preserves annotations and leav
   assert.equal(log.job.refreshTerms, true)
   assert.deepEqual(log.recent[0].chapters, [first.id])
   assert.deepEqual([log.calls, log.input, log.output], [2, 20, 8])
-  await api('translate-article', { paper, chapter: last.id })
+  await api.confirmed('translate-article', { paper, chapter: last.id })
   await setImmediate()
   assert.deepEqual(calls[2].input.segments.map(s => s.text), ['Results', 'The ⟦PA0⟧ melted.'])
   calls[2].respond(['结果', '⟦PA0⟧融化了。'])
@@ -534,8 +574,7 @@ test('translation center keeps interrupted calls when reopening the same paper',
   const { ctx, api, reopen } = mount(t)
   const { doc, chapters } = await api('open', bilingualArticle)
   const calls = translationCalls(ctx)
-  await api('settings', { ai: true })
-  await api('translate-article', { paper: doc.paper.id, chapter: chapters[0].id })
+  await api.confirmed('translate-article', { paper: doc.paper.id, chapter: chapters[0].id })
   await setImmediate()
   await api('open', bilingualArticle)
   assert.ok(calls[0].signal.aborted)
@@ -553,11 +592,10 @@ test('translation center counts real calls and replaces one chapter atomically',
   const [intro, results] = start.chapters
   assert.deepEqual(start.chapters.map(c => c.total), [2, 2])
   const calls = translationCalls(ctx, [{ inputTokens: 8, outputTokens: 0 }, { inputTokens: 8, outputTokens: 4 }])
-  await api('settings', { ai: true })
   await api('translate-article', { paper, chapter: 'indefinite' }, 400)
   await api('translate-article', { paper, replace: true }, 400)
   const request = { paper, chapter: results.id }
-  await api('translate-article', request)
+  await api.confirmed('translate-article', request)
   await setImmediate()
   assert.deepEqual(calls[0].input.segments.map(s => s.text), ['Results', 'The ice melted.'])
   calls[0].respond(['结果', '冰融化了。'])
@@ -567,7 +605,7 @@ test('translation center counts real calls and replaces one chapter atomically',
   assert.equal(partial.doc.translated, false)
   assert.equal(partial.doc.translationLog.input, 8)
   assert.equal(partial.doc.translationLog.reported, 1)
-  await api('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await setImmediate()
   assert.deepEqual(calls[1].input.segments.map(s => s.text), ['Introduction', 'The lake froze.'])
   calls[1].respond(['引言', '湖水结冰了。'])
@@ -575,7 +613,7 @@ test('translation center counts real calls and replaces one chapter atomically',
   const before = await api('state')
   assert.equal(before.doc.translated, true)
   const replace = { ...request, replace: true }
-  await api('translate-article', replace)
+  await api.confirmed('translate-article', replace)
   await api('translate-article', { paper, chapter: intro.id }, 400)
   await setImmediate()
   calls[2].respond(['新结果'])
@@ -590,7 +628,7 @@ test('translation center counts real calls and replaces one chapter atomically',
   assert.equal(log.job.status, 'error')
   assert.match(log.job.error, /旧译文已保留/)
   assert.deepEqual([log.calls, log.repairs, log.input, log.output], [4, 1, 32, 16])
-  await api('translate-article', replace)
+  await api.confirmed('translate-article', replace)
   await setImmediate()
   calls[4].respond(['实验结果', '冰层融化。'])
   await setImmediate()
@@ -605,12 +643,11 @@ test('translation center distinguishes missing usage from zero, and interrupted 
   const { doc, chapters } = await api('open', bilingualArticle)
   const paper = doc.paper.id
   const calls = translationCalls(ctx)
-  await api('settings', { ai: true })
-  await api('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await setImmediate()
   calls[0].respond([pairs[0].zh, pairs[1].en, '第二页。'])
   await setImmediate()
-  await api('translate-article', { paper, chapter: chapters[0].id, replace: true })
+  await api.confirmed('translate-article', { paper, chapter: chapters[0].id, replace: true })
   await setImmediate()
   await api('pause-translation', { paper })
   calls[1].respond(['不会被应用。'])
@@ -631,8 +668,7 @@ test('page and translate check ownership, active paper, page number and AI setti
   const first = await api('page', page)
   assert.deepEqual(first.rows, pairs.map(row => ({ source: row.source, text: row[row.source] })))
   assert.equal(first.translated, undefined)
-  assert.match((await api('translate', page, 400)).error, /开启会话模型/)
-  await api('settings', { ai: true })
+  assert.match((await api('translate', page, 400)).error, /请先确认/)
   for (const action of ['page', 'translate']) {
     await api(action, page, 403, { principal: { kind: 'guest' } })
     for (const invalid of [0, -1, 1.5, 3, '1', null]) {
@@ -648,10 +684,9 @@ test('coalesces same-page translations and preserves aligned HTML and cached pai
   const { ctx, api, reopen, home } = mount(t)
   const paper = (await api('open', bilingualArticle)).doc.paper.id
   const page = { paper, page: 1 }
-  await api('settings', { ai: true })
   const calls = translationCalls(ctx)
-  const first = api('translate', page)
-  const duplicate = api('translate', page)
+  const first = api.confirmed('translate', page)
+  const duplicate = api.confirmed('translate', page)
   await setImmediate()
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0].input.segments, [
@@ -680,11 +715,10 @@ test('coalesces same-page translations and preserves aligned HTML and cached pai
 test('changing pages cancels the pending translation and a late reply cannot replace the new page', async t => {
   const { ctx, api, reopen } = mount(t)
   const paper = (await api('open', bilingualArticle)).doc.paper.id
-  await api('settings', { ai: true })
   const calls = translationCalls(ctx)
-  const first = api('translate', { paper, page: 1 }, 400)
+  const first = api.confirmed('translate', { paper, page: 1 }, 400)
   await setImmediate()
-  const next = api('translate', { paper, page: 2 })
+  const next = api.confirmed('translate', { paper, page: 2 })
   await setImmediate()
   assert.equal(calls.length, 2)
   assert.equal(calls[0].signal.aborted, true)
@@ -705,8 +739,7 @@ test('disabling AI or switching papers discards in-flight translations even when
   const paper = (await api('open', bilingualArticle)).doc.paper.id
   const calls = translationCalls(ctx)
   for (const changePaper of [false, true]) {
-    await api('settings', { ai: true })
-    const pending = api('translate', { paper, page: 1 }, 400)
+    const pending = api.confirmed('translate', { paper, page: 1 }, 400)
     await setImmediate()
     const call = calls.at(-1)
     assert.equal(call.signal.aborted, false)
@@ -785,11 +818,10 @@ test('one document job persists both pages, survives scrolling and is reused aft
   const { id: paper } = (await api('open', bilingualArticle)).doc.paper
   const calls = translationCalls(ctx)
   await api('translate-article', { paper }, 400)
-  await api('settings', { ai: true })
   await api('translate-article', { paper }, 403, { principal: { kind: 'guest' } })
   await api('translate-article', { paper: 'stale' }, 400)
-  const first = await api('translate-article', { paper })
-  await api('translate-article', { paper })
+  const first = await api.confirmed('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await api('page', { paper, page: 2 })
   await api('page', { paper, page: 1 })
   await setImmediate()
@@ -816,9 +848,8 @@ test('pause, model disable and paper switches prevent stale document translation
   const { ctx, api } = mount(t)
   const { id: paper } = (await api('open', bilingualArticle)).doc.paper
   const calls = translationCalls(ctx)
-  await api('settings', { ai: true })
   for (const operation of ['pause-translation', 'settings', 'open']) {
-    await api('translate-article', { paper })
+    await api.confirmed('translate-article', { paper })
     await setImmediate()
     const active = calls.at(-1)
     assert.equal(active.signal.aborted, false)
@@ -829,7 +860,6 @@ test('pause, model disable and paper switches prevent stale document translation
     const { doc, translation } = await api('state')
     assert.equal(doc.translations, undefined)
     assert.equal(translation?.status ?? null, operation === 'open' ? null : 'paused')
-    if (operation === 'settings') await api('settings', { ai: true })
   }
   assert.equal(calls.length, 3)
 })
@@ -838,8 +868,7 @@ test('a partial first batch survives closing the reader and retries only the rem
   const { ctx, api, reopen } = mount(t)
   const { id: paper } = (await api('open', bilingualArticle)).doc.paper
   const calls = translationCalls(ctx)
-  await api('settings', { ai: true })
-  await api('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await setImmediate()
   calls[0].respond([pairs[0].zh, pairs[1].en])
   await setImmediate()
@@ -855,7 +884,7 @@ test('a partial first batch survives closing the reader and retries only the rem
   assert.ok(!failed.doc.translated)
   reopen()
   assert.deepEqual((await api('state')).doc.translations[1], pairs)
-  await api('translate-article', { paper })
+  await api.confirmed('translate-article', { paper })
   await setImmediate()
   assert.deepEqual(calls[2].input.segments, [{ id: 0, target: 'zh', text: 'A second page.' }])
   calls[2].respond(['第二页。'])
@@ -949,4 +978,285 @@ test('opening an existing 0.4 PDF indexes links without invalidating translation
   assert.deepEqual(state.references.links['1-3'].zh[0].targets, ['2-2'])
   assert.equal((await api('state', { since: state.version })).references, undefined)
   assert.equal((await api('state', { summary: true })).references, undefined)
+})
+
+test('a language change, local import and a cancelled quote never authorize the next task', async t => {
+  const { ctx, api, turn, reopen } = mount(t)
+  const { doc, noteAI, scope } = await api('open', { ...bilingualArticle, ai: true })
+  const paper = doc.paper.id
+  assert.equal(noteAI, false)
+  assert.equal(scope, 'paper')
+  turn(1, 'What should I eat?', 'Try lunch.')
+  assert.equal((await api('state')).doc.notes.length, 0)
+  const preview = await api('model-plan', { task: 'translate-article', paper })
+  assert.equal(preview.model, 'test')
+  assert.equal(preview.batches, 1)
+  assert.equal(preview.paragraphs, 3)
+  await api('settings', { ai: true }, 400)
+  await api('analyze', { paper, consent: preview.consent }, 400)
+  await api('translate-article', { paper, consent: preview.consent }, 400)
+  await api('translate-article', { paper }, 400)
+  await api('enable-notes', { paper, limit: 5 }, 400)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+  const log = translationCalls(ctx)
+  await api.confirmed('translate-article', { paper, maxRepairs: 0 })
+  await setImmediate()
+  log[0].respond([])
+  await setImmediate()
+  const state = await api('state')
+  assert.equal(state.translation.status, 'error')
+  assert.equal(state.usage.translation.calls, 1)
+  assert.equal(state.usage.translation.reported, 0)
+  assert.equal(log.length, 1)
+  assert.equal(state.noteAI, false)
+  reopen()
+  turn(2, '[PaperAtlas:' + paper + ':p1] Follow up', 'Recorded only locally')
+  const after = await api('state')
+  assert.equal(after.doc.notes.length, 1)
+  assert.ok(after.doc.notes[0].fallback)
+  assert.deepEqual(after.usage, state.usage)
+  assert.equal(log.length, 1)
+})
+
+test('recording scope and model approval cannot apply retroactively to in-flight turns', async t => {
+  const { ctx, api, beginTurn } = mount(t)
+  const paper = (await api('open', { ...article, scope: 'paper' })).doc.paper.id
+  const tag = '[PaperAtlas:' + paper + ':p1] '
+  const local = beginTurn(1, tag + '仅保存在本地', '本地回答')
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  local()
+  const unrelated = beginTurn(2, '此前未授权记录的内容', '不应写盘')
+  await api('settings', { scope: 'all' })
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  unrelated()
+  const interrupted = beginTurn(3, '上一轮授权范围', '本地回答')
+  await api('stop-notes', { paper })
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  interrupted()
+  await setImmediate()
+  const state = await api('state')
+  assert.deepEqual(state.doc.notes.map(n => n.turn), [1, 3])
+  assert.equal(state.allowance, 1)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 0)
+
+  const paused = beginTurn(4, '关闭记录期间', '不可补录')
+  await api('settings', { scope: 'off' })
+  await api('settings', { scope: 'all' })
+  paused()
+  const reopened = beginTurn(5, '重新导入前', '不可补录')
+  await api('open', article)
+  reopened()
+  assert.deepEqual((await api('state')).doc.notes, state.doc.notes)
+})
+
+test('deleting or editing queued notes releases only unsent reservations and removes manual retries', async t => {
+  const { ctx, api, turn } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const calls = translationCalls(ctx)
+  turn(1, '待手动整理', '手动')
+  const retry = (await api('state')).doc.notes[0].id
+  await api.confirmed('analyze', { paper })
+  await api.confirmed('retry', { paper, id: retry })
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  turn(2, '已删除', '隐藏')
+  const queued = await api('state')
+  assert.equal(queued.busy, 3)
+  assert.equal(queued.allowance, 0)
+  await api('remove', { paper, id: retry })
+  const removed = await api('remove', { paper, id: queued.doc.notes[1].id })
+  assert.equal(removed.allowance, 1)
+  assert.equal(removed.busy, 1)
+  turn(3, '已编辑', '隐藏')
+  const id = (await api('state')).doc.notes[0].id
+  const saved = await api('save', { paper, id, title: '人工标题', body: '新内容' })
+  assert.equal(saved.allowance, 1)
+  turn(4, '可发送', '公开')
+  turn(5, '超出限额', '仅本地')
+  assert.equal(calls.length, 1)
+  await api('stop-guide', { paper })
+  calls[0].respond([])
+  await setImmediate()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].input.question, '可发送')
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 2)
+  const sent = await api('remove', { paper, id: (await api('state')).doc.notes[1].id })
+  assert.equal(calls[1].signal.aborted, true)
+  calls[1].respond([])
+  assert.equal(sent.usage.notes.calls, 1)
+  assert.equal(sent.busy, 0)
+  assert.equal(sent.allowance, 0)
+  assert.equal(sent.noteAI, false)
+  assert.equal(sent.doc.notes[0].body, '新内容')
+})
+
+test('cancelling model preparation releases the slot immediately and a late response cannot send', async t => {
+  const { ctx, api, turn } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const pending = Promise.withResolvers()
+  const late = t.mock.fn()
+  ctx.llm.prepareCall.mock.mockImplementation(async () => pending.promise)
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  turn(1, '准备中', '不发送')
+  await setImmediate()
+  const id = (await api('state')).doc.notes[0].id
+  const cancelled = await api('save', { paper, id, title: '手动', body: '替换' })
+  assert.equal(ctx.llm.prepareCall.mock.calls[0].arguments[1].aborted, true)
+  assert.equal(cancelled.allowance, 1)
+  assert.equal(cancelled.usage.notes, undefined)
+  const calls = translationCalls(ctx)
+  turn(2, '恢复后', '可以发送')
+  await setImmediate()
+  assert.equal(calls[0].input.question, '恢复后')
+  pending.resolve({ stream: late })
+  calls[0].respond([])
+  await setImmediate()
+  assert.equal(late.mock.callCount(), 0)
+  const state = await api('state')
+  assert.equal(state.usage.notes.calls, 1)
+  assert.equal(state.busy, 0)
+  assert.equal(state.allowance, 0)
+})
+
+test('a cancelled note can be retried immediately even if its old stream ignores cancellation', async t => {
+  const { ctx, api, turn } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const late = Promise.withResolvers()
+  let first = true
+  ctx.llm.prepareCall.mock.mockImplementation(async config => ({
+    config,
+    async *stream() {
+      const body = first ? await late.promise : '新整理'
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ title: '内容', kind: 'idea', body, page: null }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  turn(1, '测试取消', '本地回答')
+  await setImmediate()
+  const stopped = await api('stop-notes', { paper })
+  assert.equal(stopped.usage.notes.calls, 1)
+  assert.equal(stopped.busy, 0)
+  first = false
+  await api.confirmed('retry', { paper, id: stopped.doc.notes[0].id })
+  await setImmediate()
+  assert.equal((await api('state')).doc.notes[0].body, '新整理')
+  late.resolve('过期的整理结果')
+  await setImmediate()
+  const state = await api('state')
+  assert.equal(state.doc.notes[0].body, '新整理')
+  assert.equal(state.busy, 0)
+  assert.equal(state.usage.notes.calls, 2)
+})
+
+test('replacing a grant cannot reuse a queued turn or credit a new allowance on cancellation', async t => {
+  const { ctx, api, turn } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const calls = translationCalls(ctx)
+  await api.confirmed('analyze', { paper })
+  await api.confirmed('enable-notes', { paper, limit: 5 })
+  turn(1, '之前的排队内容', '保留在本地')
+  turn(2, '之前的另一条内容', '直接删除')
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  await api('remove', { paper, id: (await api('state')).doc.notes[1].id })
+  await api('stop-guide', { paper })
+  calls[0].respond([])
+  await setImmediate()
+  const state = await api('state')
+  assert.equal(state.busy, 0)
+  assert.equal(state.allowance, 1)
+  assert.equal(ctx.llm.prepareCall.mock.callCount(), 1)
+  ctx.llm.prepareCall.mock.mockImplementation(async () => { throw Error('offline') })
+  turn(3, '准备失败', '保留额度')
+  await setImmediate()
+  const failed = await api('state')
+  assert.equal(failed.allowance, 1)
+  assert.equal(failed.usage.notes, undefined)
+})
+
+test('automatic note allowance is bounded, independent and revoked when scope or model changes', async t => {
+  const { ctx, api, turn, reopen } = mount(t)
+  const paper = (await api('open', { ...article, scope: 'paper' })).doc.paper.id
+  const tag = '[PaperAtlas:' + paper + ':p1] '
+  const requests = []
+  ctx.llm.prepareCall.mock.mockImplementation(async config => ({
+    config,
+    async *stream(options) {
+      requests.push(JSON.parse(options.messages[0].content[0].text))
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 0 } }
+      yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 24 } }
+      yield { type: 'text-delta', index: 0, text: '{"kind":"discussion","title":"记录","body":"讨论要点","page":null}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  await api.confirmed('enable-notes', { paper, limit: 1 })
+  turn(1, '午饭吃什么', '会话外的话题')
+  turn(2, tag + '实验组', 'A')
+  turn(3, tag + '控制组', 'B')
+  await setImmediate()
+  let state = await api('state')
+  assert.equal(state.doc.notes.length, 2)
+  assert.equal(requests.length, 1)
+  assert.equal(state.noteAI, false)
+  assert.equal(state.guiding, false)
+  assert.deepEqual([state.usage.notes.calls, state.usage.notes.input, state.usage.notes.output], [1, 12, 24])
+  assert.doesNotMatch(JSON.stringify(state.usage), /实验组|控制组/)
+  await api.confirmed('enable-notes', { paper, limit: 5 })
+  await api('settings', { scope: 'all' })
+  turn(4, '话题变化', '只保存在本地')
+  assert.equal((await api('state')).noteAI, false)
+  await api.confirmed('enable-notes', { paper, limit: 5 })
+  const plan = await api('model-plan', { task: 'analyze', paper })
+  ctx.agents.get = () => ({ model: { current: () => ({ provider: 'mock', model: 'other' }) } })
+  await api('analyze', { paper, consent: plan.consent }, 400)
+  turn(5, '换了模型', '须再次授权')
+  await setImmediate()
+  state = await api('state')
+  assert.equal(state.noteAI, false)
+  assert.match(state.error, /模型已变化/)
+  await api.confirmed('enable-notes', { paper, limit: 10 })
+  reopen()
+  assert.equal((await api('state')).noteAI, false)
+  assert.equal(requests.length, 1)
+})
+
+test('one stop revokes outstanding approvals, cancels active tasks and keeps real effort separate', async t => {
+  const { ctx, api, reopen } = mount(t)
+  const paper = (await api('open', article)).doc.paper.id
+  const calls = translationCalls(ctx)
+  await api.confirmed('enable-notes', { paper, limit: 5 })
+  await api.confirmed('analyze', { paper })
+  await api.confirmed('translate-article', { paper })
+  await setImmediate()
+  const { consent } = await api('model-plan', { task: 'analyze', paper })
+  const pending = await api('state')
+  assert.equal(pending.guiding, true)
+  assert.equal(pending.usage.guide.calls, 1)
+  assert.equal(pending.usage.translation.calls, 1)
+  const state = await api('stop-models', { paper })
+  assert.equal(state.translation.status, 'paused')
+  assert.equal(state.noteAI, false)
+  assert.equal(state.guiding, false)
+  assert.equal(state.busy, 0)
+  assert.equal(calls.length, 2)
+  for (const call of calls) { assert.ok(call.signal.aborted); call.respond([]) }
+  await api('analyze', { paper, consent }, 400)
+  reopen()
+  assert.deepEqual((await api('state')).usage, state.usage)
+})
+
+test('optional repair requests are counted independently against the approved cap', async t => {
+  const { ctx, api } = mount(t)
+  const paper = (await api('open', bilingualArticle)).doc.paper.id
+  const calls = translationCalls(ctx, [{ inputTokens: 0, outputTokens: 0 }])
+  await api.confirmed('translate-article', { paper, maxRepairs: 1 })
+  await setImmediate()
+  calls[0].respond([])
+  await setImmediate()
+  calls[1].respond([])
+  await setImmediate()
+  const { usage } = await api('state')
+  assert.equal(calls.length, 2)
+  assert.equal(usage.repairs.calls, 1)
+  assert.equal(usage.translation.calls, 1)
+  assert.equal(usage.repairs.reported, 1)
 })

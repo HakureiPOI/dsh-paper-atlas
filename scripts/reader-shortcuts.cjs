@@ -49,6 +49,7 @@ module.exports = async function shortcuts({ page, panel, action, snapshot, pin, 
   for (const key of ['b', 'o', '/', '?']) await press(key)
   assert.equal(await marked(), 'false')
   assert.equal(await outline.count() + await help.count() + await search.count(), 0)
+  await action('更多工具').click()
   await action('阅读快捷键').click()
   assert.equal(await enabled.isChecked(), false)
   await enabled.check()

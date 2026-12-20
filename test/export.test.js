@@ -396,3 +396,38 @@ test('explicit TeX renders offline in prose and standalone equations with safe s
   assert.doesNotMatch(text, /href="https:\/\/example|<script src=|<link\b/)
   assert.equal(text.match(/<script>/g).length, 1)
 })
+
+test('both exports separate examples, inference and missing evidence from sourced claims', () => {
+  const doc = example()
+  const { guide } = doc
+  guide.coverage = { pages: [1, 3], total: 5, characters: 2370, structured: 4, images: 2, partial: true }
+  guide.warnings = ['有待核对的结论。']
+  guide.repair = [{ title: '不应分享的旧结论' }]
+  guide.questionSources = [{ page: 1, quote: '未公开的关联原文' }]
+  guide.sections.push({
+    title: '核对证据', page: 1, body: '观察两组数据。',
+    example: '假定两组等权。', inference: '样本可能有偏。', evidenceMissing: true, quote: '未核实的引文',
+  })
+  doc.notes[0].example = '笔记内部数据'
+  for (const render of [renderMarkdown, renderHtml]) {
+    const text = render(doc)
+    for (const term of ['2 / 5 页', '2370 字符', '4 处结构化内容', '仅覆盖节选', '未读取图片', '2 处图表',
+      '有待核对的结论。', '教学示例', '假定两组等权。', '模型推断', '样本可能有偏。', '缺少直接引文', '对照原文']) {
+      assert.ok(text.includes(term), term)
+    }
+    assert.doesNotMatch(text, /不应分享|未公开|未核实|笔记内部数据|隐私/)
+  }
+})
+
+test('guide detail fields and warnings cannot introduce markup, links or invalid counts', () => {
+  const doc = example()
+  const payload = '</small><img src=x><script>run()</script> [click](https://example.org)'
+  doc.guide.coverage = { pages: [1], total: payload, characters: 321, structured: 1 }
+  doc.guide.warnings = [payload, { raw: 'hidden warning field' }]
+  Object.assign(doc.guide.sections[0], { example: payload, inference: payload })
+  const text = renderHtml(doc)
+  assert.equal(text.match(/<script>/g).length, 1)
+  assert.equal(text.match(/&lt;script&gt;run\(\)&lt;\/script&gt;/g).length, 3)
+  assert.doesNotMatch(text, /<img|hidden warning field|321 字符|href="https:\/\/example/)
+  assert.doesNotMatch(renderMarkdown(doc), /<script>|<img|\[click\]\(|https:\/\/example|hidden warning field|321 字符/)
+})

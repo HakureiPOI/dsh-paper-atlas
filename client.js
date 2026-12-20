@@ -2,11 +2,13 @@
 window.__ModuleLoader__.load({
   id: 'dsh-paper-atlas',
   deps: ['./client.history.js', './client.preview.js', './client.index.js', './client.pin.js', './client.search.js',
-    './client.annotations.js', './client.layout.js', './client.glossary.js', './client.center.js'],
+    './client.annotations.js', './client.notes.js', './client.layout.js', './client.glossary.js', './client.center.js', './client.models.js'],
   factory(require) {
+    const noteTools = require('./client.notes.js')
     const annotations = require('./client.annotations.js')
     const correction = require('./client.layout.js')
     const terms = require('./client.glossary.js')
+    const models = require('./client.models.js')
     const center = require('./client.center.js')
     const bookSearch = require('./client.search.js')
     const pins = require('./client.pin.js')
@@ -29,8 +31,10 @@ window.__ModuleLoader__.load({
 
     const styles = `
     ${annotations.styles}
+    ${noteTools.styles}
     ${correction.styles}
     ${center.styles}
+    ${models.styles}
     ${terms.styles}
     ${previews.styles}
     ${indexView.styles}
@@ -174,7 +178,14 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-pager{justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--edge);padding-block:7px;font-variant-numeric:tabular-nums}
     .paper-atlas .pa-pager select{width:auto;background:transparent;margin:0;padding:3px;font-size:13px;max-width:108px;border:0;cursor:pointer}
     .paper-atlas .pa-pager .pa-quiet,.paper-atlas .pa-cluster button{font-size:13px}
-    .paper-atlas .pa-pager .pa-quiet{color:var(--teal)}
+    .paper-atlas .pa-pager.has-target>.pa-actions:last-child .pa-quiet{color:var(--teal);background:var(--touch)}
+    .paper-atlas .pa-tools .pa-tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+    .paper-atlas .pa-tools .pa-tool-grid button{display:flex;align-items:center;gap:8px;padding:10px 8px;border:0;background:var(--pad)}
+    .paper-atlas .pa-tools .pa-tool-grid button:hover{background:var(--touch)}
+    .paper-atlas .pa-tools .pa-tool-grid svg{color:var(--teal);flex-shrink:0}
+    .paper-atlas .pa-tools .pa-tool-grid+div{margin-top:12px}
+    .paper-atlas .pa-tools .pa-tool-grid+.pa-bar{padding:6px 2px;border:0;position:static}
+    .paper-atlas .pa-tools .pa-tool-grid+.pa-bar button{min-width:38px;min-height:38px}
     .paper-atlas .pa-find input[type=search]{margin:0;padding:5px 8px;flex:1;min-width:85px}
     .paper-atlas .pa-info{padding:35px 24px;text-align:center;font:14px/1.75 system-ui,sans-serif;color:var(--sub)}
     .paper-atlas .pa-page-progress{height:2px;flex-shrink:0;background:var(--pad)}
@@ -191,6 +202,13 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-keys dd{display:flex;justify-content:flex-end;gap:4px}
     .paper-atlas .pa-keys kbd{min-width:25px;text-align:center;background:var(--pad);border:1px solid var(--edge);border-bottom-width:2px;border-radius:5px;padding:2px 6px;font:600 12px/1.4 system-ui}
     .paper-atlas .pa-essay{overflow:auto;min-height:0;flex:1;padding:20px clamp(16px,4%,40px) 50px;background:var(--sheet)}
+    .paper-atlas .pa-essay[hidden]{display:none}
+    .paper-atlas .pa-guide details{border-top:1px solid var(--edge);padding:14px 0}
+    .paper-atlas .pa-guide summary{font-weight:600;line-height:1.5}
+    .paper-atlas .pa-guide .pa-row{flex-wrap:wrap;gap:6px 12px}
+    .paper-atlas .pa-evidence{margin:18px 0;border-left:3px solid var(--teal);padding-left:14px}
+    .paper-atlas .pa-evidence>strong{font-size:13px;color:var(--teal)}
+    .paper-atlas .pa-evidence>p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
     .paper-atlas .pa-essay>section{max-width:700px;margin:auto;user-select:text;line-height:1.8}
     .paper-atlas .pa-essay h2{font-size:clamp(21px,4.6cqi,29px);line-height:1.4;margin-top:0}
     .paper-atlas .pa-essay p,.paper-atlas .pa-essay blockquote{font:var(--reading-size,17px)/1.95 var(--prose)}
@@ -300,6 +318,7 @@ window.__ModuleLoader__.load({
     .paper-atlas .pa-math{display:inline-block;vertical-align:middle;line-height:normal;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.15em 0}
     .paper-atlas .pa-technical .pa-math,.paper-atlas .pa-math:has(math[display=block]){display:block;padding:.85em;text-align:center}
     .paper-atlas dialog.pa-detail{width:min(94vw,1350px);max-width:100%;padding:0;border:none;margin:auto;border-radius:10px;overflow:hidden;color:var(--ink);background:var(--base);box-shadow:0 10px 48px #0004}
+    .paper-atlas dialog.pa-detail.is-passage{width:min(94vw,800px)}
     .paper-atlas .pa-detail::backdrop{background:#081615ab}
     .paper-atlas .pa-detail .pa-scroll{overflow:auto;overscroll-behavior:contain;max-height:80vh;padding:14px;background:white}
     .paper-atlas .pa-detail .pa-crop{margin:auto;cursor:default}
@@ -317,16 +336,30 @@ window.__ModuleLoader__.load({
     @container (min-width:1280px){
       .paper-atlas .pa-outline{position:relative;flex:0 0 clamp(270px,21cqi,342px);box-shadow:none}
     }
-    @container (max-width:415px){
+    @container (max-width:559px){
       .paper-atlas .pa-trail{margin:0 2px 0 0;padding-right:2px}
-      .paper-atlas .pa-pager .pa-icon{min-width:22px;padding:4px 2px}
-      .paper-atlas .pa-pager .pa-quiet{font-size:0;gap:0}
+      .paper-atlas .pa-trail:empty{display:none}
+      .paper-atlas .pa-pager{padding:5px 6px}
+      .paper-atlas .pa-pager .pa-quiet{padding:5px 6px;font-size:13px}
+      .paper-atlas .pa-pager .pa-quiet svg{display:none}
+      .paper-atlas .pa-pager .pa-now{display:none}
+      .paper-atlas .pa-controls{padding-block:4px}
+      .paper-atlas .pa-reading:first-child{padding-top:.8em}
+      .paper-atlas .pa-reading .pa-para.is-heading.level-1{margin-top:1.1em;padding-top:.6em}
+    }
+    @container (max-width:415px){
+      .paper-atlas .pa-pager .pa-icon{min-width:25px;padding:4px}
+      .paper-atlas .pa-pager select{max-width:66px;padding-inline:0}
       .paper-atlas .pa-controls{gap:0;padding-inline:5px}
       .paper-atlas .pa-controls .pa-cluster button{padding:4px 5px;font-size:12px}
-      .paper-atlas .pa-controls :is(.pa-icon,.pa-quiet){min-width:23px;padding:4px}
-      .paper-atlas .pa-pager .pa-quiet{padding:4px 3px}
+      .paper-atlas .pa-controls :is(.pa-icon,.pa-quiet){min-width:27px;padding:5px}
+      .paper-atlas .pa-pager .pa-quiet{padding:5px 4px}
       .paper-atlas .pa-reading h1{font-size:1.42em}
       .paper-atlas .pa-reading h2{font-size:1.25em}
+    }
+    @container (max-width:339px){
+      .paper-atlas .pa-pager .pa-quiet{padding-inline:3px}
+      .paper-atlas .pa-controls .pa-quiet svg{display:none}
     }
     `
     function BookIcon() {
@@ -367,10 +400,20 @@ window.__ModuleLoader__.load({
         const timer = setInterval(check, 2500)
         return () => { disposed = true; clearInterval(timer) }
       }, [sessionId, open, visible])
-      return btn(h(Fragment, null, h(BookIcon), status.candidate ? '发现论文' : '伴读'), open, {
+      const running = models.active(status)
+      const style = { fontSize: '13px', cursor: 'pointer', background: 'transparent', display: 'inline-flex', alignItems: 'center',
+        padding: '4px 6px', gap: '4px', color: 'inherit', border: 'none', whiteSpace: 'nowrap' }
+      const stop = async () => {
+        try {
+          setStatus(await api(sessionId, { action: 'settings', scope: 'off', ai: false, summary: true }))
+        } catch { open() }
+      }
+      return h(Fragment, null, btn(h(Fragment, null, h(BookIcon), status.candidate ? '发现论文' : '伴读'), open, {
         title: '打开 Paper Atlas 论文伴读', 'aria-label': '打开论文伴读',
-        style: { fontSize: '13px', cursor: 'pointer', background: 'transparent', display: 'inline-flex', alignItems: 'center', padding: '4px 6px', gap: '4px', color: 'inherit', border: 'none', whiteSpace: 'nowrap' },
-      })
+        style,
+      }), (running || status.record) && btn(running ? '停止模型与记录' : '暂停记录', stop, {
+        title: '停止伴读的全部模型任务并暂停记录', 'aria-label': '停止伴读任务与记录', style,
+      }))
     }
 
     function fileData(file) {
@@ -392,8 +435,8 @@ window.__ModuleLoader__.load({
       const [attach, setAttach] = useState(false)
       const [extra, setExtra] = useState()
       const [text, setText] = useState('')
-      const [ai, setAI] = useState(state.active || state.auto ? state.ai : true)
-      const [record, toggle] = useState(state.active ? state.record : true)
+      const [scope, setScope] = useState(state.active || state.auto ? state.scope : 'paper')
+      const record = scope !== 'off'
       const [auto, setAuto] = useState(state.auto)
       const [reading, setReading] = useState(false)
       const data = kind === 'pdf' ? file : kind === 'arxiv' ? arxiv.trim() : text.trim()
@@ -410,7 +453,7 @@ window.__ModuleLoader__.load({
             companion = { format: /\.tex$/i.test(extra.name) ? 'LaTeX' : 'HTML', data: await fileData(extra) }
           }
           if (await send({ action: 'open', kind, name: kind === 'pdf' ? file.name : undefined,
-            data: value, ai, record, auto: record && auto, smart, companion })) done()
+            data: value, scope, auto: record && auto, smart, companion })) done()
         } catch (e) { fail(e.message) }
         finally { setReading(false) }
       }
@@ -437,15 +480,15 @@ window.__ModuleLoader__.load({
           muted('限 2 MiB。只在 DSH 主机核对标题和结构，不联网查找来源。'))
           : line(tag('＋ 补充 HTML 或 LaTeX', () => setAttach(true)), muted('可选'))),
         h('div', { className: 'pa-box' },
-          tick('使用当前会话模型生成导读、自测和翻译', ai, setAI),
-          muted(ai ? '导读发送节选，翻译会发送论文正文，长文按章节处理。启用记录后也会发送新增问答，可能产生费用。' : '本地摘录模式，不额外调用模型。'),
-          tick('自动记录本会话后续完整问答', record, toggle),
-          muted('PDF、译文、问答和笔记保存在 DSH 主机，换话题时可暂停记录。'),
+          h('strong', null, '导入不会调用模型'),
+          kind === 'arxiv' && muted(smart ? '将从 arXiv 获取论文和可用的配套源文件。' : '将从 arXiv 获取论文。'),
+          muted('文件和笔记保存在 DSH 主机。生成导读、翻译或用模型整理笔记需另行确认，可能产生费用。'),
+          h(models.Scope, { value: scope, change: setScope }),
           record && tick('提到新的 arXiv 论文时自动导入并切换', auto, setAuto)),
         line(h('button', { className: 'pa-main', type: 'submit', disabled: busy || reading || !data },
           busy || reading ? '正在导入…' : '开始伴读'), state.active && btn('取消', done)),
         !state.active && kind === 'arxiv' && !data && (record && auto
-            ? btn('等待下一条 arXiv 链接', () => send({ action: 'settings', ai, auto: true, record: true, smart }), { disabled: busy })
+            ? btn('等待下一条 arXiv 链接', () => send({ action: 'settings', scope, auto: true, smart }), { disabled: busy })
             : muted('也可以在对话中提供 arXiv 链接，伴读会自动识别。')))
     }
 
@@ -466,6 +509,10 @@ window.__ModuleLoader__.load({
       }
       function accept(next) {
         if (next.session !== sessionId) return
+        if (next.doc && next.doc.paper.id !== current.current?.doc?.paper.id) {
+          clearTimeout(timer.current)
+          notify('')
+        }
         const merged = { ...current.current, ...next }
         current.current = merged
         set(merged)
@@ -533,7 +580,13 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', escape, true)
         return () => { clearInterval(focus); document.removeEventListener('keydown', escape, true) }
       }, [expanded, visible])
-      const swap = value => { closeWide(); change(value); if (root.current) root.current.scrollTop = 0; fail('') }
+      const swap = value => {
+        if (value) { clearTimeout(timer.current); notify('') }
+        closeWide()
+        change(value)
+        if (root.current) root.current.scrollTop = 0
+        fail('')
+      }
       const ready = doc?.layout && !importing && !(state.importing && !working)
       return h('div', { className: 'paper-atlas' + (ready ? ' pa-ready' : '') + (expanded ? ' pa-wide' : '') + (warm ? ' pa-warm' : ''), ref: root },
         h('style', null, styles),
@@ -546,8 +599,8 @@ window.__ModuleLoader__.load({
               state.auto && tag('停止自动导入', () => send({ action: 'settings', auto: false })))
             : !doc && state.auto && !state.candidate ? h('div', { className: 'pa-box' },
                 h('strong', null, '等待对话中的 arXiv 链接'),
-                h('p', null, '在对话里发送论文链接或 arXiv:2106.09685 这样的编号。论文导入后，自动记录从该轮开始的讨论。'),
-                muted(state.ai ? '将使用当前会话模型生成导读和讨论笔记。' : '本地摘录模式，不额外调用模型。'),
+                h('p', null, '在对话里发送论文链接或 arXiv:2106.09685 这样的编号。论文会按设置自动导入。'),
+                muted('仅在本地记录，不额外调用模型。'),
                 tag('停止等待', () => send({ action: 'settings', ai: false, auto: false, record: false })))
             : doc && !doc.layout && !importing ? muted('正在整理文章结构…')
             : !doc || importing ? h(Importer, { key: String(state.auto) + state.candidate, state, busy: working, send, done: () => swap(false), fail })
@@ -592,17 +645,29 @@ window.__ModuleLoader__.load({
           tag('记下算例', () => take({ title: 'LoRA 算例 · r = ' + rank, body: detail, rank, page }))))
     }
 
-    function Editor({ note, working, save, cancel }) {
-      const [draft, set] = useState(note)
-      const field = key => ({ value: draft[key] || '', onChange: e => set({ ...draft, [key]: e.target.value }) })
-      return h('form', { className: 'pa-box', onSubmit: e => { e.preventDefault(); save(draft) } },
+    function Editor({ note, draftKey, working, save, cancel }) {
+      const [cached, setCached] = useState(() => noteTools.readDraft(draftKey))
+      const [temporary, setTemporary] = useState(false)
+      const [discard, confirm] = useState(false)
+      const draft = cached || note
+      const field = key => ({ disabled: working, value: draft[key] || '', onChange: e => {
+        const next = { ...draft, [key]: e.target.value }
+        setTemporary(!noteTools.writeDraft(draftKey, next))
+        setCached(next)
+        confirm(false)
+      } })
+      return h('form', { className: 'pa-box', onSubmit: e => { e.preventDefault(); if (!working) save(draft) } },
         h('strong', null, draft.id ? '编辑笔记' : '新笔记'),
+        cached && muted(temporary ? '无法暂存到浏览器。请在刷新或离开页面前保存。'
+          : '草稿仅暂存于当前浏览器标签页。切回原文不会丢失，请在关闭标签页前保存。'),
         h('select', { ...field('kind'), 'aria-label': '笔记类型' },
           ...Object.entries(kinds).map(([value, label]) => h('option', { key: value, value }, label))),
         h('input', { ...field('title'), 'aria-label': '笔记标题', placeholder: '标题', maxLength: 160, required: true }),
         h('textarea', { ...field('body'), 'aria-label': '笔记正文', placeholder: '写下你的理解…', rows: 6, maxLength: 8000, required: true }),
         draft.page && muted('关联原文第 ' + draft.page + ' 页'),
-        line(h('button', { type: 'submit', className: 'pa-main', disabled: working }, '保存笔记'), btn('取消', cancel)))
+        line(h('button', { type: 'submit', className: 'pa-main', disabled: working }, '保存笔记'),
+          discard ? h(Fragment, null, btn('继续编辑', () => confirm(false)), btn('确认舍弃草稿', cancel, { disabled: working }))
+            : btn('取消', () => cached ? confirm(true) : cancel(), { disabled: working })))
     }
 
     const paths = {
@@ -630,11 +695,31 @@ window.__ModuleLoader__.load({
       note: 'M5 4h11l3 3v13H5zM8 10h7m-7 4h5',
       ask: 'M4 5h16v12H9l-5 4V5zm5 5.9h.1m3 0h.1m3 0h.1',
       close: 'M6 6l12 12M18 6 6 18', save: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+      more: 'M5 12h.3m6.7 0h.3m6.7 0h.3',
+      open: 'M3 7V4h7l2 3h9v13H3zM3 11h18',
     }
     const glyph = key => h('svg', { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[key] }))
     const icon = (name, title, onClick, extra = {}) => btn(glyph(name), onClick,
       { className: 'pa-icon', title, 'aria-label': title, ...extra })
     const actions = (...children) => h('div', { className: 'pa-actions' }, ...children)
+
+    function ReaderTools({ close, groups, zoom }) {
+      const ref = useRef()
+      useLayoutEffect(() => { ref.current.showModal() }, [])
+      return h('dialog', { ref, className: 'pa-keys pa-tools', 'aria-label': '阅读工具', onClose: close,
+        onClick: e => { if (e.target === ref.current) ref.current.close() } },
+        h('div', { className: 'pa-bar' }, h('strong', null, '阅读工具'), icon('close', '关闭阅读工具', () => ref.current.close())),
+        h('section', null,
+          ...groups.map(([title, ...items]) => h(Fragment, { key: title },
+            muted(title),
+            h('div', { className: 'pa-tool-grid', role: 'group', 'aria-label': title },
+              ...items.filter(Boolean).map(([key, label, run]) =>
+                btn(h(Fragment, null, glyph(key), label), () => {
+                  ref.current.close()
+                  run()
+                }, { key: label }))))),
+          zoom && h('div', { className: 'pa-bar' }, muted('原版缩放'), zoom)))
+    }
 
     function ReaderKeys({ commands, enabled, change, close }) {
       const ref = useRef()
@@ -803,19 +888,50 @@ window.__ModuleLoader__.load({
         style: { left: -100 * x / w + '%', top: -100 * y / height + '%', width: 100 / w + '%', height: 100 / height + '%' } })
     }
 
+    function paragraphCrop(row) {
+      if (row?.crop) return row.crop
+      if (!row?.boxes?.length) return
+      let left = 1, right = 0, top = 1, bottom = 0
+      for (const b of row.boxes) {
+        left = Math.min(left, b.x)
+        right = Math.max(right, b.x + b.w)
+        top = Math.min(top, b.y)
+        bottom = Math.max(bottom, b.y + b.h)
+      }
+      if (left >= right || top >= bottom) return
+      const x = Math.max(0, left - .01), y = Math.max(0, top - .005)
+      return { x, y, w: Math.min(1, right + .01) - x, h: Math.min(1, bottom + .005) - y }
+    }
+
     function Detail({ detail, close }) {
       const ref = useRef()
       const [scale, change] = useState(100)
+      const [image, setImage] = useState(detail.image)
+      const [error, warn] = useState(false)
+      const [attempt, retry] = useState(0)
+      useEffect(() => {
+        if (!detail.load) return
+        let active = true
+        warn(false)
+        detail.load(() => active).then(asset => {
+          if (active && asset?.image) setImage(asset.image)
+          else if (active) warn(true)
+        }, () => { if (active) warn(true) })
+        return () => { active = false }
+      }, [detail, attempt])
       useLayoutEffect(() => { ref.current.showModal() }, [])
-      return h('dialog', { ref, className: 'pa-detail', 'aria-label': detail.label, onClose: close,
+      return h('dialog', { ref, className: 'pa-detail' + (detail.load ? ' is-passage' : ''), 'aria-label': detail.label, onClose: close,
         onClick: e => { if (e.target === ref.current) ref.current.close() } },
         h('div', { className: 'pa-bar' }, h('strong', null, detail.label),
           actions(icon('minus', '缩小', () => change(Math.max(50, scale - 25)), { disabled: scale <= 50 }),
             btn(scale + '%', () => change(100), { className: 'pa-quiet', title: '适应窗口' }),
             icon('plus', '放大', () => change(Math.min(400, scale + 25)), { disabled: scale >= 400 }),
             icon('close', '关闭大图', () => ref.current.close()))),
-        h('div', { className: 'pa-scroll' }, h('div', { className: 'pa-crop',
-          style: { width: scale + '%', maxWidth: 75 * detail.ratio * scale / 100 + 'vh', aspectRatio: detail.ratio } }, cropImage(detail))))
+        !image ? h('div', { className: 'pa-info', role: 'status' }, error
+          ? line('原版载入失败', tag('重试', () => retry(attempt + 1))) : '正在载入原版…') :
+          h('div', { className: 'pa-scroll' }, h('div', { className: 'pa-crop',
+            style: { width: scale + '%', maxWidth: 75 * detail.ratio * scale / 100 + 'vh', aspectRatio: detail.ratio } },
+            cropImage({ ...detail, image }))))
     }
 
     function Illustration({ page, row, fetchPage, expand }) {
@@ -934,7 +1050,7 @@ window.__ModuleLoader__.load({
     // Keep resize state here so dragging doesn't rerender the entire paper.
     function ReaderCanvas({ viewport, text, guard, reflow }) {
       const pair = !!(viewport && text)
-      const handle = useRef(), drag = useRef(), restore = useRef()
+      const panes = useRef(), handle = useRef(), drag = useRef(), restore = useRef()
       const defaults = { columns: 50, rows: 41 }
       const clamp = n => Math.max(30, Math.min(70, Math.round(n)))
       const [sizes, resize] = useState(() => {
@@ -948,13 +1064,12 @@ window.__ModuleLoader__.load({
       const axis = columns ? 'columns' : 'rows'
       const value = sizes[axis]
       useLayoutEffect(() => {
-        const node = handle.current
-        if (!node) return
-        const grid = node.parentElement
+        const grid = panes.current
         let width = grid.clientWidth
         const measure = () => {
-          if (!node.clientWidth) return
-          orient(node.clientHeight > node.clientWidth)
+          if (!grid.clientWidth) return
+          const node = handle.current
+          if (node?.clientWidth) orient(node.clientHeight > node.clientWidth)
           if (width && grid.clientWidth !== width) onResize.current()
           width = grid.clientWidth
         }
@@ -1011,7 +1126,7 @@ window.__ModuleLoader__.load({
       }
       const label = '原版 ' + value + '% · 正文 ' + (100 - value) + '%'
       return h('div', { className: 'pa-canvas' },
-        h('div', { className: 'pa-panes' + (pair ? ' is-pair' : ''),
+        h('div', { ref: panes, className: 'pa-panes' + (pair ? ' is-pair' : ''),
           style: { '--columns': sizes.columns / 100, '--rows': sizes.rows / 100 } },
           viewport, pair && h('div', {
             className: 'pa-divider', ref: handle, role: 'separator', tabIndex: 0,
@@ -1029,8 +1144,11 @@ window.__ModuleLoader__.load({
     const { Panel: SearchPanel } = bookSearch.components({ btn, icon })
     const { Panel: PinPanel } = pins.components({ btn, icon, glyph, cards })
     const { Bar: AnnotationBar, Editor: AnnotationEditor, List: AnnotationList } = annotations.components({ btn, icon, tag, line, muted })
-    function ReadingPane({ doc, state, active, editAnnotation, listAnnotations, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send, immersion }) {
+    function ReadingPane({ doc, state, active, editAnnotation, listAnnotations, ask, take, target, mode, setMode, size, setSize, warm, setWarm, settings, fail, flash, wide, navigation, send, immersion, toolkit }) {
       const { paper, layout } = doc
+      const { compact, sidebar } = toolkit
+      const [more, setMore] = useState(false)
+      useEffect(() => { if (!sidebar || !active) setMore(false) }, [sidebar, active])
       const pages = layout.pages
       const key = paper.id + ':page'
       const [number, setNumber] = useState(() => {
@@ -1050,8 +1168,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         remember(key + ':language', lang)
         remember(key + ':zoom', zoom)
-        remember(key + ':mode', mode)
-      }, [key, lang, zoom, mode])
+      }, [key, lang, zoom])
       const [correcting, correct] = useState(null)
       const [tools, show] = useState('')
       useLayoutEffect(() => {
@@ -1257,7 +1374,7 @@ window.__ModuleLoader__.load({
         } else if (!top && !isPdf) {
           const el = section.querySelector('[data-row="' + pos.i + '"]')
           if (el) {
-            const mark = pos.annotation && el.querySelector('.pa-mark.is-target')
+            const mark = pos.annotation ? el.querySelector('.pa-mark.is-target') : pos.excerpt && el.querySelector('mark')
             const prev = el.previousElementSibling
             const keepHeading = !gently && prev?.classList.contains('is-heading') && prev.clientHeight < root.height * .35
             offset = (mark || (keepHeading ? prev : el)).getBoundingClientRect().top - root.top
@@ -1293,7 +1410,7 @@ window.__ModuleLoader__.load({
         }
         if (!group) searchGroup.current = null
         if (pos.mode && (!paper.pdf ? pos.mode === 'read' : ['pdf', 'read', 'pair'].includes(pos.mode))) {
-          setMode(pos.mode)
+          if (pos.mode !== mode) setMode(pos.mode)
           if (pos.zoom >= 75 && pos.zoom <= 330) magnify(pos.zoom)
           setLang(['zh', 'en', 'both'].includes(pos.lang) ? pos.lang : null)
         }
@@ -1302,7 +1419,7 @@ window.__ModuleLoader__.load({
           // Start the destination before the lazy observers request its neighbours.
           fetchPage(pos.number, () => cursor.current.number === pos.number).catch(() => {})
         }
-        select(top ? null : { number: pos.number, i: pos.i, annotation: pos.annotation })
+        select(top ? null : { number: pos.number, i: pos.i, annotation: pos.annotation, excerpt: pos.excerpt, cellRow: pos.cellRow })
         selectText('')
         moveFrame.current = requestAnimationFrame(() => {
           if (from !== 'pdf') align(pos, 'pdf', top, false, pos.offsets)
@@ -1499,6 +1616,18 @@ window.__ModuleLoader__.load({
         if (!target) return
         search('')
         show('')
+        if (target.anchor) {
+          closeSelection()
+          setQuote('')
+          const rows = pages.find(p => p.number === target.number)?.rows || []
+          const found = noteTools.resolve(rows, target.anchor)
+          if (!found) {
+            flash('原文位置已变化，仅定位到摘录所在页。')
+            return locate(target.number)
+          }
+          return move({ ...found, number: target.number, mode: mode === 'pdf' ? 'pair' : mode,
+            lang: language === 'both' ? lang : rows[found.i].source })
+        }
         const a = target.annotation
         if (a) {
           closeSelection()
@@ -1522,8 +1651,6 @@ window.__ModuleLoader__.load({
         if (mode === 'pdf') setMode('pair')
         setLang(next)
         selectText('')
-        if ((next === 'both' || next !== layout.language) && layout.characters && state.ai && !progress &&
-          !doc.translated && !doc.translationLog?.job?.chapter && layout.characters <= 20000) translate()
       }
       function visit(hit) {
         setHitId(hit.item.id)
@@ -1572,7 +1699,7 @@ window.__ModuleLoader__.load({
           event.currentTarget.contains(range.focusNode) ? range.toString().trim().slice(0, 2500) : ''
         const first = text && range.getRangeAt(0).startContainer
         const node = first && (first.nodeType === 1 ? first : first.parentElement)?.closest('[data-row]') || item
-        move({ number: +node.closest('[data-page]').dataset.page, i: +node.dataset.row }, 'text')
+        move({ number: +node.closest('[data-page]').dataset.page, i: +node.dataset.row, cellRow: event.target.closest('tr')?.rowIndex }, 'text')
         const row = byId.get(node.closest('[data-page]').dataset.page + '-' + node.dataset.row)
         const span = text && annotations.textRange(range.getRangeAt(0), node, row)
         selectText(text, span || null)
@@ -1592,19 +1719,36 @@ window.__ModuleLoader__.load({
       const selectedPage = pages.find(p => p.number === current.number)
       const passage = selectedPage?.rows[current.i]
       const destination = references?.targets[current.number + '-' + current.i]
-      const source = passage?.text || byId.get(destination?.caption)?.row.text || destination?.label ||
-        selectedPage?.rows.find(row => row.text)?.text || ''
-      const isTranslation = !range && selection && !source.includes(selection) && !!doc.translations?.[current.number]?.[current.i]
-      const excerpt = isTranslation ? source : selection || source
+      const citation = previews.passage(passage, byId.get(destination?.caption)?.row.text || destination?.label,
+        current.cellRow, selectedPage?.rows[current.i + 1])
+      const source = citation.text || selectedPage?.rows.find(row => row.text)?.text || ''
+      const isTranslation = !citation.structured && !range && selection && !source.includes(selection) && !!doc.translations?.[current.number]?.[current.i]
+      const excerpt = isTranslation || citation.structured ? source : selection || source
       const note = () => take({ title: '第 ' + current.number + ' 页摘录', page: current.number,
+        anchor: noteTools.anchor(current.i, passage, citation.selected || excerpt, range?.source === 'text' ? range.start : undefined),
         body: isTranslation ? excerpt + '\n\n译文摘录　' + selection : excerpt })
       const followUp = () => ask(isTranslation ? '我选中的译文是「' + selection + '」。请对照原文解释它的含义。' :
-        '请解释这段文字的含义和它在论文中的作用。', current.number, null, excerpt)
+        citation.selected ? '请结合表头和单位解释「' + citation.selected + '」这行数据的意义和局限。' :
+        '请解释这段内容的含义和它在论文中的作用。', current.number, null, excerpt, citation.notice)
       const original = async () => {
         try { saveFile(await api(state.session, { paper: paper.id, page: number, action: 'pdf' }), paper.title.slice(0, 90) + '.pdf') }
         catch (e) { fail(e.message) }
       }
       const zoomTo = v => magnify(Math.max(75, Math.min(330, v)))
+      const zoomControls = showPDF && actions(icon('minus', '缩小原版', () => zoomTo(zoom - 15), { disabled: zoom <= 75 }),
+        btn(zoom + '%', () => zoomTo(100), { className: 'pa-quiet', title: '适应页宽' }),
+        icon('plus', '放大原版', () => zoomTo(zoom + 15), { disabled: zoom >= 330 }))
+      const editLayout = paper.pdf && layout.geometry && (() => { preview.close(); closeSelection(); correct(current) })
+      const bookmarked = nav.marks.some(m => history.same(m, cursor.current))
+      const bookmark = () => nav.toggle(snapshot())
+      const pin = () => pinned.pin(current.number + '-' + current.i)
+      const peek = () => {
+        const crop = paragraphCrop(passage)
+        if (!crop) return setMode('pdf')
+        preview.close()
+        expand({ crop, label: '第 ' + current.number + ' 页 · 原版局部', ratio: selectedPage.aspect * crop.w / crop.h,
+          load: visible => fetchPage(current.number, visible) })
+      }
       const viewPage = (p, i, from) => {
         if (mode !== 'pair') setMode('pair')
         move({ number: p.number, i }, from)
@@ -1612,7 +1756,9 @@ window.__ModuleLoader__.load({
       function paragraph(p, row, i) {
         const kind = row.kind
         const matches = results?.get(p.number + '-' + i)?.parts
-        const highlights = lang => matches?.find(part => part.lang === lang && part.field !== 'structure')?.marks || quote
+        const focus = selected?.number === p.number && selected.i === i ? selected.excerpt : null
+        const highlights = lang => matches?.find(part => part.lang === lang && part.field !== 'structure')?.marks ||
+          (focus && !focus.structure && lang === row.source ? focus.marks : quote)
         const pair = doc.translations?.[p.number]?.[i]
         const main = pair && language !== 'both' ? language : row.source
         const query = highlights(main)
@@ -1623,7 +1769,8 @@ window.__ModuleLoader__.load({
           const graphic = row.crop && paper.pdf && h(Illustration, { page: p, row, fetchPage, expand })
           if (row.structured) return h('div', shared,
             h(Structured, { row, math: state.math, captionQuery: query, view: () => viewPage(p, i, 'text'),
-              query: row.structured.text === row.text ? query : matches?.find(part => part.field === 'structure')?.marks || quote }, graphic))
+              query: focus?.structure ? focus.marks : row.structured.text === row.text ? query :
+                matches?.find(part => part.field === 'structure')?.marks || quote }, graphic))
           return h('div', shared, kind === 'figure' ? graphic :
             h(Technical, { row, math: state.math, query, view: () => viewPage(p, i, 'text') }, graphic))
         }
@@ -1691,6 +1838,10 @@ window.__ModuleLoader__.load({
           ...pages.map(p => btn('第 ' + p.number + ' 页', () => { locate(p.number); show('') },
             { key: p.number, className: 'pa-toc-item' }))),
       })
+      const chapterHere = state.chapters?.findLast(c => {
+        const [page, row] = c.anchor.split('-').map(Number)
+        return page < current.number || page === current.number && row <= current.i
+      })
       const status = progress?.refreshTerms && progress.status === 'running' ?
         h(Fragment, null, '正在更新术语相关译文…', tag('暂停', () => send({ action: 'pause-translation', paper: paper.id })))
         : progress?.status === 'running' ?
@@ -1698,14 +1849,12 @@ window.__ModuleLoader__.load({
           progress.partial ? '已保存对齐的译文，正在补译缺失段落…' : progress.total > 1 ?
           '连续翻译中 · 已完成 ' + progress.done + ' / ' + progress.total + ' 批' : '正在翻译全文…',
           tag('暂停', () => send({ action: 'pause-translation', paper: paper.id })))
-        : progress?.chapter && state.ai ? h(Fragment, null, progress.error || '章节翻译已暂停。', tag('查看章节', toggle('center')))
-        : need && (!state.ai ? h(Fragment, null, '全文翻译将使用会话模型，可能产生费用。',
-          tag('开启模型并翻译', async () => { if (await settings({ ai: true })) translate() }))
-          : progress?.status === 'error' && !progress.refreshTerms ? h(Fragment, null, progress.error, tag('重试翻译', translate))
-          : progress?.status === 'paused' || doc.translations && Object.keys(doc.translations).length
-            ? h(Fragment, null, '已保留完成的译文。', tag('继续翻译', translate))
-            : h(Fragment, null, '约 ' + layout.characters.toLocaleString() + ' 字符，将按章节连续翻译，可能产生费用。',
-              tag('翻译全文', translate)))
+        : progress?.chapter ? h(Fragment, null, progress.error || '章节翻译已暂停。', tag('查看章节', toggle('center')))
+        : need && h(Fragment, null,
+          h('span', null, progress?.error || (doc.translations ? '已保留现有译文。' : '暂无译文，调用前将确认费用范围。')),
+          state.chapters?.length > 1 && chapterHere && chapterHere.done < chapterHere.total &&
+            tag(chapterHere.title === '篇首' ? '翻译篇首' : '翻译本章', () => send({ action: 'translate-article', paper: paper.id, chapter: chapterHere.id })),
+          tag(progress?.error ? '重试翻译' : doc.translations ? '继续翻译' : '翻译全文', translate))
       const chapterItem = outline.find(o => o.id === chapter)
       return h('section', { className: 'pa-reader', ref: reader, tabIndex: -1, hidden: !active, style: { '--reading-size': size + 'px' },
         onKeyDown: e => {
@@ -1720,27 +1869,39 @@ window.__ModuleLoader__.load({
         immersion.quiet && h('div', { className: 'pa-locator' },
           icon('chrome', '显示阅读工具栏', immersion.reveal, { 'aria-expanded': false }),
           h('span', { className: 'pa-now', title: paper.title }, chapterItem ? titleOf(chapterItem) : paper.title),
+          state.record && toolkit.recordButton,
           h('span', { className: 'pa-folio' }, (index + 1) + ' / ' + pages.length),
           btn('退出沉浸', immersion.exit, { className: 'pa-quiet', title: '退出沉浸 · Esc' })),
         h('div', { className: 'pa-toolbar' }, navigation,
           h('div', { className: 'pa-controls' },
-            actions(btn(h(Fragment, null, glyph('list'), h('span', { className: 'pa-extra' }, '大纲')),
+            actions(btn(h(Fragment, null, glyph('list'), '大纲'),
               () => directory('outline'), { className: 'pa-quiet', 'aria-label': '文章大纲', title: '文章大纲', 'aria-expanded': openOutline, 'aria-pressed': openOutline && category === 'outline' }),
-            icon('gallery', '图表导航', () => directory('visual'), { 'aria-pressed': openOutline && category === 'visual' }),
+            !sidebar && icon('gallery', '图表导航', () => directory('visual'), { 'aria-pressed': openOutline && category === 'visual' }),
             choices('伴读语言', { both: '双语', zh: '中文', en: '英文' }, showText ? language : null, setLanguage),
-            icon('translation', '翻译管理', toggle('center'), { 'aria-haspopup': 'dialog' })),
-            actions(showPDF && actions(icon('minus', '缩小原版', () => zoomTo(zoom - 15)),
-              btn(zoom + '%', () => zoomTo(100), { className: 'pa-quiet', title: '适应页宽' }),
-              icon('plus', '放大原版', () => zoomTo(zoom + 15))),
-              btn('Aa', toggle('type'), { title: '阅读设置', 'aria-label': '阅读设置', className: 'pa-icon', 'aria-pressed': tools === 'type' }),
-              icon('find', '搜索原文', toggle('search'), { 'aria-pressed': tools === 'search' })))),
+            !compact && icon('translation', '翻译管理', toggle('center'), { 'aria-haspopup': 'dialog' })),
+            actions(!compact && zoomControls,
+              !compact && btn('Aa', toggle('type'), { title: '阅读设置', 'aria-label': '阅读设置', className: 'pa-icon', 'aria-pressed': tools === 'type' }),
+              icon('find', '搜索原文', toggle('search'), { 'aria-pressed': tools === 'search' }),
+              sidebar && btn(h(Fragment, null, glyph('more'), '工具'), () => { preview.close(); setMore(true) },
+                { className: 'pa-quiet', 'aria-label': '更多工具', 'aria-haspopup': 'dialog', title: '更多工具' })))),
+        more && sidebar && active && h(ReaderTools, { close: () => setMore(false), zoom: compact && zoomControls,
+          groups: [
+            ['阅读', ['settings', '阅读设置', toggle('type')], ['keyboard', '阅读快捷键', openKeys],
+              compact && ['quiet', toolkit.immersed ? '退出沉浸' : '沉浸阅读', toolkit.immerse],
+              ['gallery', '图表导航', () => openDirectory('visual')],
+              compact && ['translation', '翻译管理', toggle('center')],
+              compact && ['terms', '术语管理', toolkit.glossary]],
+            compact && ['当前位置',
+              ['bookmark', bookmarked ? '移除书签' : '收藏当前位置', bookmark],
+              passage && ['pin', '固定当前段落', pin]],
+            ['文档', editLayout && ['annotate', '版面纠错', editLayout],
+              paper.pdf && ['save', '下载原 PDF', original], ['open', '换一篇', toolkit.change]],
+          ].filter(Boolean) }),
         tools === 'center' && h(center.Center, { state, send, close: () => show(''), jump, ui: { btn, icon, muted } }),
         searching && h(SearchPanel, { query: needle, change: find, scope, setScope, kind: kindFilter, setKind: setKindFilter,
-          hits, current: hitIndex, translated: book.translated, visit, step: stepHit },
-          actions(icon('prev', '上一处', () => stepHit(-1), { disabled: !hits.length }),
-            icon('next', '下一处', () => stepHit(1), { disabled: !hits.length }), icon('close', '关闭搜索', closeSearch))),
+          hits, current: hitIndex, translated: book.translated, visit, step: stepHit, close: closeSearch }),
         tools === 'type' && h(TypePanel, { format, size, change: changeType, warm, setWarm,
-          editLayout: paper.pdf && layout.geometry && (() => { preview.close(); closeSelection(); correct(current) }),
+          editLayout,
           download: paper.pdf && original, close: () => show('') }),
         correcting && h(LayoutEditor, { doc, target: correcting, pick: correct, session: state.session, send, fetchPage,
           running: progress?.status === 'running', close: () => correct(null) }),
@@ -1754,40 +1915,69 @@ window.__ModuleLoader__.load({
         (marking || range) && h(AnnotationBar, { range, pdf: showPDF, flash, close: closeSelection,
           edit: entry => editAnnotation(entry, closeSelection), list: () => { closeSelection(); listAnnotations() } }),
         h('div', { className: 'pa-page-progress' }, h('span', { style: { width: 100 * (index + 1) / pages.length + '%' } })),
-        h('div', { className: 'pa-pager' },
+        h('div', { className: 'pa-pager' + (selection || selected ? ' has-target' : '') },
           actions(h('div', { className: 'pa-trail' },
-            icon('back', '后退', () => travel(-1), { title: '后退 · Alt + ←', disabled: !nav.canBack }),
-            icon('forward', '前进', () => travel(1), { title: '前进 · Alt + →', disabled: !nav.canForward }),
-            icon('bookmark', '收藏当前位置', () => nav.toggle(snapshot()), { 'aria-pressed': nav.marks.some(m => history.same(m, cursor.current)) })),
+            (!compact || nav.canBack) && icon('back', '后退', () => travel(-1), { title: '后退 · Alt + ←', disabled: !nav.canBack }),
+            (!compact || nav.canForward) && icon('forward', '前进', () => travel(1), { title: '前进 · Alt + →', disabled: !nav.canForward }),
+            !compact && icon('bookmark', '收藏当前位置', bookmark, { 'aria-pressed': bookmarked })),
             icon('prev', '上一页', () => locate(pages[index - 1].number), { disabled: !index }),
             h('select', { 'aria-label': '选择页码', value: number, onChange: e => locate(Number(e.target.value)) },
               ...pages.map(p => h('option', { key: p.number, value: p.number },
                 p.number === number && pages.length > 1 ? number + ' / ' + pages.at(-1).number : '第 ' + p.number + ' 页'))),
             icon('next', '下一页', () => locate(pages[index + 1].number), { disabled: index === pages.length - 1 }),
-            icon('keyboard', '阅读快捷键', openKeys, { title: singleKeys ? '阅读快捷键 · ?' : '阅读快捷键',
+            !sidebar && icon('keyboard', '阅读快捷键', openKeys, { title: singleKeys ? '阅读快捷键 · ?' : '阅读快捷键',
               'aria-haspopup': 'dialog', 'aria-keyshortcuts': singleKeys ? '?' : undefined })),
           h('span', { className: 'pa-extra pa-muted pa-now' }, selection ? '已选 ' + selection.length + ' 字' :
             chapterItem ? titleOf(chapterItem) : showPDF ? '点击原文定位段落' : '选中文字后追问'),
           actions(mode === 'pair' && icon('link', '同步滚动', toggleSync, { 'aria-pressed': linked }),
-            icon('annotate', '划词批注', () => {
+            paper.pdf && mode === 'read' && btn('原段', peek,
+              { className: 'pa-quiet', 'aria-label': '查看原版段落', title: '查看原版段落' }),
+            btn(compact ? '批注' : glyph('annotate'), () => {
               if (marking || range) closeSelection()
               else { preview.close(); mark(true) }
-            }, { 'aria-pressed': marking || !!range, title: marking || range ? '退出划词' : '划词批注' }),
-            icon('pin', '固定当前段落', () => pinned.pin(current.number + '-' + current.i), { disabled: !passage }),
+            }, { className: compact ? 'pa-quiet' : 'pa-icon', 'aria-label': '划词批注', 'aria-pressed': marking || !!range, title: marking || range ? '退出划词' : '划词批注' }),
+            !compact && icon('pin', '固定当前段落', pin, { disabled: !passage }),
             btn(h(Fragment, null, glyph('ask'), '追问'), followUp,
               { className: 'pa-quiet', 'aria-label': '加入追问', title: '加入追问', disabled: !excerpt }),
             btn(h(Fragment, null, glyph('note'), '摘录'), note, { className: 'pa-quiet', 'aria-label': '摘录到笔记', title: '摘录到笔记', disabled: !excerpt }))))
     }
 
 
-    function Paper({ doc, state, send, flash, fail, append, root, working, expanded, setExpanded, closeWide, size, setSize, warm, setWarm, error, change }) {
+    function Paper({ doc, state, send: dispatch, flash, fail, append, root, working, expanded, setExpanded, closeWide, size, setSize, warm, setWarm, error, change }) {
       const { paper, notes, guide } = doc
       const { pages } = paper
       const [tab, setTab] = useState('source')
-      const [mode, setMode] = useState(() => {
-        const saved = preference(paper.id + ':page:mode')
-        return !paper.pdf ? 'read' : ['pdf', 'pair', 'read'].includes(saved) ? saved : 'pdf'
+      const [requested, request] = useState(null)
+      function send(input, report) {
+        if (input.action === 'usage' || models.actions.includes(input.action)) {
+          request(input)
+          return Promise.resolve(true)
+        }
+        return dispatch(input, report)
+      }
+      // Only persist deliberate layout choices. Entering and leaving a wide
+      // focus view must not overwrite the sidebar's automatic single column.
+      const layoutKey = paper.id + ':page:mode'
+      const [choice, setMode] = useState(() => {
+        const saved = preference(layoutKey)
+        return ['pdf', 'pair', 'read'].includes(saved) ? saved : null
       })
+      useEffect(() => { if (choice && paper.pdf) remember(layoutKey, choice) }, [layoutKey, choice, paper.pdf])
+      const [space, setSpace] = useState('sidebar')
+      useLayoutEffect(() => {
+        const el = root.current
+        const measure = () => {
+          const width = el.clientWidth
+          if (width) setSpace(width < 560 ? 'compact' : width < 850 ? 'sidebar' : 'columns')
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [root])
+      const compact = space === 'compact'
+      const sidebar = space !== 'columns'
+      const mode = !paper.pdf ? 'read' : choice || (!doc.layout.characters ? 'pdf' : sidebar ? 'read' : 'pair')
       const [target, locate] = useState(null)
       const [config, setConfig] = useState(false)
       const [glossary, setGlossary] = useState(false)
@@ -1801,7 +1991,7 @@ window.__ModuleLoader__.load({
       useLayoutEffect(() => {
         const node = root.current
         if (tab === 'source' && (immersion || wasImmersed.current)) {
-          node?.querySelector(quiet ? '.pa-locator button' : '.pa-head .pa-immerse')?.focus({ preventScroll: true })
+          node?.querySelector(quiet ? '.pa-locator button' : '.pa-head .pa-immerse,[aria-label="更多工具"]')?.focus({ preventScroll: true })
         }
         wasImmersed.current = !!immersion
       }, [immersion, tab])
@@ -1832,36 +2022,52 @@ window.__ModuleLoader__.load({
         }
       }, [immersion, expanded, config])
       const [offerPdf, offer] = useState(!paper.pdf && (/\.pdf$/i.test(paper.source) || /^https:\/\/arxiv\.org/.test(paper.source)))
-      const [includeImages, withImages] = useState(false)
-      const [includeFigures, withFigures] = useState(true)
-      const [exporting, setExporting] = useState(false)
-      const figures = doc.layout.pages.reduce((n, p) => n + p.rows.filter(r => r.crop).length, 0)
+      const [sharing, setSharing] = useState(noteTools.defaults)
       const [rank, setRank] = useState(8)
-      const [draft, edit] = useState(null)
+      const draftKey = noteTools.draftKey(state.session, paper.id)
+      const [draft, edit] = useState(() => noteTools.readDraft(draftKey))
+      function clearDraft() {
+        noteTools.clearDraft(draftKey)
+        edit(null)
+      }
       const [annotation, setAnnotation] = useState(null)
       const editAnnotation = (entry, done) => setAnnotation({ entry, done })
       const [removeId, remove] = useState('')
-      const [includeTranscript, include] = useState(false)
-      const top = useRef()
+      const top = useRef(), guideScroll = useRef(0)
+      const [visitedGuide, rememberGuide] = useState(false)
+      useLayoutEffect(() => {
+        if (tab === 'guide') top.current.scrollTop = guideScroll.current
+      }, [tab])
       const lora = /2106\.09685/.test(paper.source) || /\bLoRA\b/i.test(paper.title)
       const labPage = pages.find(p => /low.rank.parametrized update|W0\s*\+\s*BA|ΔW\s*=\s*BA/i.test(p.text))?.number
       const go = next => {
         if (next !== 'source') exit()
+        if (next === 'guide') rememberGuide(true)
         setTab(next)
         setConfig(false)
-        if (top.current) top.current.scrollTop = 0
+        if (tab === 'guide') guideScroll.current = top.current.scrollTop
       }
-      function jump(number, quote = '') {
-        locate({ number, quote })
+      function sourceAnchor(number, quote) {
+        if (!quote) return
+        const rows = doc.layout.pages.find(p => p.number === number)?.rows || []
+        const found = noteTools.resolve(rows, { quote, structure: true }) || noteTools.resolve(rows, { quote })
+        if (!found) return
+        const row = rows[found.i]
+        const text = found.excerpt.structure ? row.structured.text : row.text
+        const [start, end] = found.excerpt.marks[0]
+        return noteTools.anchor(found.i, row, text.slice(start, end), start)
+      }
+      function jump(number, quote = '', anchor) {
+        locate({ number, quote, anchor: anchor || sourceAnchor(number, quote) })
         go('source')
       }
       const take = (seed = {}) => {
         if (draft) { go('notes'); flash('请先保存或取消正在编辑的笔记。'); return }
-        edit({ kind: 'personal', title: '', body: '', ...seed })
+        edit(noteTools.fields({ kind: 'personal', title: '', body: '', ...seed }))
         go('notes')
       }
       const settings = options => send({ action: 'settings', ...options })
-      async function ask(question, number, r, quoted) {
+      async function ask(question, number, r, quoted, notice) {
         wasImmersed.current = false
         exit()
         if (expanded) closeWide()
@@ -1869,75 +2075,122 @@ window.__ModuleLoader__.load({
         const text = quoted || source?.text.slice(0, 1100) || guide.overview
         const marker = '[PaperAtlas:' + paper.id + ':p' + (number || 0) + (r ? ':r' + r : '') + ']'
         const prompt = ['','论文《' + paper.title + '》' + (number ? ' 第 ' + number + ' 页' : '') + ' ' + marker,
-          source || quoted ? '原文节选' : '导读节选', '「' + text.slice(0, 2500) + '」', question].join('\n')
+          number ? '原文节选' : '导读节选', '「' + text.slice(0, 2500) + '」', notice ? notice + '\n' + question : question].join('\n')
         try {
-          if (append(prompt)) return flash('已附上出处并加入输入框，确认后发送。')
+          if (append(prompt)) return flash(notice || '已附上出处并加入输入框，确认后发送。')
           await navigator.clipboard.writeText(prompt)
           flash('当前输入框不可用，已复制问题和出处。')
         } catch { fail('请回到当前会话，等输入框可用后重试。') }
       }
-      async function download(format) {
-        if (format === 'html') setExporting(true)
-        try {
-          const { content } = await api(state.session, { action: 'export', paper: paper.id, format, includeTranscript,
-            includeImages, includeFigures: !!figures && includeFigures })
-          const blob = new Blob([content], { type: (format === 'html' ? 'text/html' : 'text/markdown') + ';charset=utf-8' })
-          saveFile(blob, paper.title.slice(0, 72) + '-笔记.' + format)
-        } catch (e) { fail(e.message) }
-        finally { if (format === 'html') setExporting(false) }
-      }
-      const origin = (n, quote) => n && tag('原文 · 第 ' + n + ' 页 ↗', () => jump(n, quote))
+      const origin = (n, quote, anchor) => n && tag('原文 · 第 ' + n + ' 页 ↗', () => jump(n, quote, anchor))
       function guidePanel() {
+        const { coverage, fallback } = guide
+        const quoteOf = s => fallback ? s.body.replace(/…$/, '') : s.quote
+        const structuredCitation = (page, quote) => {
+          const anchor = sourceAnchor(page, quote)
+          if (!anchor?.structure) return
+          const rows = doc.layout.pages.find(p => p.number === page).rows
+          const row = rows[anchor.i]
+          const cellRow = row.structured.text.slice(0, anchor.start).split('\n').length - 1
+          const cells = row.structured.cells
+          const tableRow = cellRow > 0 && cells?.[cellRow] && !anchor.quote.includes('\n')
+          return { row, cellRow, following: rows[anchor.i + 1],
+            grid: tableRow && [cells[0], cells[cellRow]] }
+        }
+        const questionExcerpt = (page, quote) => {
+          const c = structuredCitation(page, quote)
+          return c ? previews.passage(c.row, '', c.cellRow, c.following).text : quote
+        }
+        const showQuote = s => {
+          if (!s.quote) return muted('缺少直接引文，页码仅供核对。')
+          const c = structuredCitation(s.page, s.quote)
+          const block = c?.row.structured
+          if (c?.grid) return h('div', { className: 'pa-evidence' },
+            h('strong', null, '原文引文 · 表 ' + (block.num || '') + '（含表头）'),
+            h('div', { className: 'pa-data' }, h('table', null, h('tbody', null,
+              ...c.grid.map((row, i) => h('tr', { key: i },
+                ...row.map((cell, j) => h(i ? 'td' : 'th', { key: j, scope: i ? undefined : 'col' }, cell))))))))
+          if (block?.kind === 'equation') return evidence('引文所在公式', typeset(block.text, state.math, ''))
+          return evidence('原文引文', s.quote)
+        }
+        const save = (s, onlyQuote) => {
+          const quote = quoteOf(s)
+          const body = onlyQuote ? quote : ['讲解　' + s.body,
+            s.steps?.length && '推演\n' + s.steps.map((v, i) => (i + 1) + '. ' + v).join('\n'),
+            s.example && '教学示例　' + s.example, s.inference && '模型推断　' + s.inference,
+            quote ? '原文（第 ' + s.page + ' 页）\n' + quote : '缺少可核对的直接引文，请核对原文。'].filter(Boolean).join('\n\n')
+          take({ title: s.title.slice(0, 160), page: s.page, body, anchor: sourceAnchor(s.page, quote) })
+        }
+        const follow = (q, i) => {
+          const source = guide.questionSources?.[i]
+          if (!source && fallback) {
+            const s = guide.sections[[0, Math.floor(guide.sections.length / 2), guide.sections.length - 1][i]]
+            if (s) return ask(q, s.page, null, questionExcerpt(s.page, quoteOf(s)))
+          }
+          if (source?.quote) return ask(q, source.page, null, questionExcerpt(source.page, source.quote))
+          const section = guide.sections[source?.index]
+          return ask(section ? q + '　请核对第 ' + section.page + ' 页。' : q, null, null, section?.body)
+        }
+        const evidence = (label, value) => value && h('div', { className: 'pa-evidence' },
+          h('strong', null, label), h('p', null, value))
         return h(Fragment, null,
-          guide.fallback && h('div', { className: 'pa-notice' },
-            state.busy ? '正在生成导读，可以先读原文。' : guide.reason + '，以下为原文摘录。',
-            state.ai && !state.busy && tag('重新生成', () => send({ action: 'analyze', paper: paper.id }))),
-          h('div', { className: 'pa-lead' }, h('strong', null, guide.fallback ? '原文速览' : '核心思路'),
-            h('p', null, guide.overview)),
+          (fallback || state.guiding) && h('div', { className: 'pa-notice' },
+            state.guiding ? '正在生成导读，可以先读原文。' : guide.reason + '。 ',
+            state.guiding ? tag('停止生成', () => send({ action: 'stop-guide', paper: paper.id })) :
+              btn('生成导读和自测', () => send({ action: 'analyze', paper: paper.id }))),
+          !fallback && (coverage ? h('details', null,
+            h('summary', null, (coverage.partial ? '节选' : '取材') + ' · ' + coverage.pages.length + ' / ' + coverage.total +
+              ' 页 · ' + coverage.characters.toLocaleString() + ' 字符' + (coverage.images ? ' · 未含原图' : '')),
+            muted('取材页码　' + coverage.pages.join('、')),
+            muted('含 ' + coverage.structured + ' 个已匹配的公式、表格或算法。' +
+              (coverage.images ? '另有 ' + coverage.images + ' 处图片未发送，需核对原图。' : '未发送图片。')),
+            coverage.partial && muted('只选取了部分内容，未提及的结果和限制请回原文核实。'))
+            : muted('模型依据论文文本生成，请对照原文核实。')),
+          guide.warnings?.length > 0 && h('div', { className: 'pa-notice' }, guide.warnings.join(''),
+            !state.guiding && !!guide.repair?.length && tag('补全缺失内容', () => send({ action: 'supplement', paper: paper.id }))),
+          h('div', { className: 'pa-lead' }, h('strong', null, fallback ? '原文速览' : '核心思路'), h('p', null, guide.overview)),
           lora && h(Lab, { rank, setRank, ask, take, page: labPage }),
           ...guide.sections.map((s, i) => h('details', { key: s.title + i, open: i === 0 },
             h('summary', null, String(i + 1).padStart(2, '0') + '　' + s.title), h('p', null, s.body),
             s.steps?.length > 0 && h(Steps, { items: s.steps }),
-            s.quote && h('blockquote', null, s.quote),
-            line(origin(s.page, s.quote), tag('加入追问', () => ask('请结合原文逐步解释「' + s.title + '」。', s.page, null, s.quote)),
-              tag('记笔记', () => take({ title: s.title, page: s.page, body: s.quote || '' }))))),
-          h('h3', null, '可以继续追问'),
-          h('div', { className: 'pa-questions' }, ...guide.questions.map((q, i) => btn(q + ' ↗', () => ask(q), { key: i }))),
+            evidence('教学示例 · 非论文实验数据', s.example), evidence('模型推断 · 有待核实', s.inference),
+            !fallback && showQuote(s),
+            line(origin(s.page, quoteOf(s)), tag('加入追问', () => ask('请结合原文逐步解释「' + s.title + '」。', s.page, null, questionExcerpt(s.page, quoteOf(s)))),
+              !fallback && tag('保存讲解和出处', () => save(s, false)),
+              quoteOf(s) && tag('只摘原文', () => save(s, true))))),
+          !!guide.questions.length && h('h3', null, '可以继续追问'),
+          h('div', { className: 'pa-questions' }, ...guide.questions.map((q, i) => btn(q + ' ↗', () => follow(q, i), { key: i }))),
           guide.quiz?.length > 0 && h('div', null, h('h3', null, '理解自测'),
             ...guide.quiz.map(q => h(Quiz, { key: q.question, item: q, jump }))),
-          !guide.fallback && muted('模型基于论文节选生成，引用与推断请对照原文。'))
+          !fallback && muted('模型基于论文节选生成，引用与推断请对照原文。'))
       }
       function notesPanel() {
         return h(Fragment, null,
-          draft ? h(Editor, { note: draft, working, cancel: () => edit(null), save: async value => {
-            if (await send({ ...value, action: 'save', paper: paper.id })) { edit(null); flash('笔记已保存。') }
-          } }) : btn('＋ 新笔记', () => take()),
+          draft ? h(Editor, { note: draft, draftKey, working, cancel: clearDraft, save: async value => {
+            if (await send({ ...value, action: 'save', paper: paper.id })) { clearDraft(); flash('笔记已保存。') }
+          } }) : btn('＋ 新笔记', () => take({ origin: 'manual' })),
           h(AnnotationList, { entries: doc.annotations, edit: editAnnotation, jump: a => {
             locate({ number: a.page, annotation: a })
             go('source')
           } }),
           !doc.annotations?.length && muted('在原版点底栏的铅笔划词，或直接选中一段正文添加批注。'),
-          !notes.length && muted(state.record ? '下一轮问答完成后，讨论笔记会自动出现在这里。' : '记录已暂停，仍可手动写笔记。'),
+          !notes.length && muted(state.record ? state.scope === 'paper' ? '从本文追问并发送后，在这里查看讨论笔记。' : '后续完整问答将记录在这里。' : '记录已暂停，仍可手动写笔记。'),
           ...[...notes].reverse().map(n => h('div', { className: 'pa-item', key: n.id },
             line(h('span', { className: 'pa-badge' }, kinds[n.kind]), muted([n.turn != null && '对话第 ' + n.turn + ' 轮',
               n.edited ? '手动编辑' : n.fallback ? '本地摘录' : '模型整理'].filter(Boolean).join(' · '))),
             h('strong', null, n.title), h('p', null, n.body),
             n.quote && h('blockquote', null, n.quote),
             n.question && h('details', null, h('summary', null, '查看这轮问答'), h('p', null, n.question), h('p', null, n.answer)),
-            line(origin(n.page, n.quote),
+            line(origin(n.page, n.quote, n.anchor),
               n.snapshot && lora && tag('回放 r = ' + n.snapshot.rank, () => { setRank(n.snapshot.rank); go('guide') }),
               tag('编辑', () => take(n)),
-              n.fallback && state.ai && !n.edited && tag('重新整理', () => send({ action: 'retry', paper: paper.id, id: n.id })),
-              tag('删除', () => remove(n.id))),
-            removeId === n.id && line(btn('确认删除这条笔记', () => send({ action: 'remove', paper: paper.id, id: n.id })),
+              n.fallback && !n.edited && tag('重新整理', () => send({ action: 'retry', paper: paper.id, id: n.id })),
+              tag('删除', () => remove(n.id), { disabled: draft?.id === n.id })),
+            removeId === n.id && draft?.id !== n.id && line(btn('确认删除这条笔记', () => send({ action: 'remove', paper: paper.id, id: n.id })),
               btn('取消', () => remove(''))))),
-          h('div', { className: 'pa-box' }, h('strong', null, '保存副本'),
-            muted('包含导读、批注和笔记正文，可能含问答摘录。HTML 还包含论文文字和已翻译的段落。'),
-            figures > 0 && tick('HTML 内嵌图表、公式和代码等原图（' + figures + ' 处）', includeFigures, withFigures),
-            paper.pdf && tick('HTML 附上本次最近查看的 PDF 页图（最多 6 页）', includeImages, withImages),
-            tick('附上记录的问答原文', includeTranscript, include),
-            line(btn('下载 Markdown', () => download('md')), btn(exporting ? '正在生成 HTML…' : '下载 HTML', () => download('html'), { disabled: exporting })),
-            doc.externalEdit && muted('发现外部修改，已保留原 notes.md，新版另存为 notes.generated.md。')))
+          h(noteTools.Share, { doc, options: sharing, change: setSharing, draft: !!draft, fail, saveFile,
+            load: options => api(state.session, { action: 'export', paper: paper.id, ...options }),
+            ui: { btn, line, muted, tick } }))
       }
       const wide = () => {
         if (expanded) {
@@ -1950,27 +2203,36 @@ window.__ModuleLoader__.load({
           node.showPopover()
         }
         setExpanded(true)
-        if (paper.pdf && mode === 'pdf') setMode('pair')
       }
       const pause = state.record ? '暂停记录' : '继续记录'
-      const toggleRecord = () => settings({ record: !state.record })
+      const noteJobs = state.busy - Number(state.guiding)
+      const toggleRecord = async () => {
+        if (!await settings({ scope: state.record ? 'off' : 'paper' })) return
+        if (state.record && (state.guiding || state.translation?.status === 'running')) {
+          flash('问答记录和整理已暂停。导读或翻译仍会继续，可在伴读设置中停止。')
+        }
+      }
       const navigation = h('div', { className: 'pa-switch' },
         tabs({ source: '原文', guide: '讲解', notes: '笔记 ' + (notes.length + (doc.annotations?.length || 0)) }, tab, go),
         tab === 'source' && paper.pdf ?
           choices('阅读版式', { pdf: '原版', pair: '对照', read: '正文' }, mode, setMode) :
           tab === 'source' ? tag('换一篇', change) : tag('返回原文', () => go('source')))
+      const recordLabel = !state.record ? '未记录' : (state.scope === 'paper' ? '论文' : '全部') +
+        (noteJobs > 0 ? ' · 整理中' : state.noteAI ? ' · AI 整理' : ' · 本地记录')
+      const recordButton = btn(h(Fragment, null, h('span', { className: 'pa-dot' + (state.record ? ' is-on' : '') }), recordLabel), toggleRecord,
+        { className: 'pa-quiet pa-record', 'aria-label': pause, 'aria-description': recordLabel, title: recordLabel + ' · ' + pause })
+      const toolkit = { compact, sidebar, glossary: () => setGlossary(true), change, recordButton,
+        immersed: !!immersion, immerse: immersion ? exit : enter }
       return h(Fragment, null,
         h('div', { className: 'pa-head' + (immersion ? ' is-immersive' : '') + (quiet ? ' is-quiet' : '') },
           h('div', { className: 'pa-symbol', title: 'Paper Atlas' }, h(BookIcon)),
           h('span', { className: 'pa-doc-title', title: paper.title + ' · ' + paper.source }, paper.title),
-          actions(btn(h(Fragment, null, h('span', { className: 'pa-dot' + (state.record ? ' is-on' : '') }),
-            h('span', { className: 'pa-extra' }, !state.record ? '已暂停' : state.busy ? '整理中' : '记录中')), toggleRecord,
-            { className: 'pa-quiet', 'aria-label': pause, title: pause }),
+          actions(recordButton,
             tab === 'source' && immersion && icon('chrome', '收起阅读工具栏', enter, { 'aria-expanded': true }),
-            tab === 'source' && btn(h(Fragment, null, glyph('quiet'), h('span', { className: 'pa-extra' }, immersion ? '退出沉浸' : '沉浸')),
+            tab === 'source' && (!compact || immersion) && btn(h(Fragment, null, glyph('quiet'), h('span', { className: 'pa-extra' }, immersion ? '退出沉浸' : '沉浸')),
               immersion ? exit : enter, { className: 'pa-quiet pa-immerse', 'aria-pressed': !!immersion,
                 'aria-label': immersion ? '退出沉浸' : '沉浸阅读', title: immersion ? '退出沉浸 · Esc' : '沉浸阅读' }),
-            icon('terms', '术语管理', () => setGlossary(true), { 'aria-haspopup': 'dialog' }),
+            (!compact || tab !== 'source') && icon('terms', '术语管理', toolkit.glossary, { 'aria-haspopup': 'dialog' }),
             icon('settings', '伴读设置', () => setConfig(!config), { 'aria-pressed': config }),
             btn(h(Fragment, null, glyph(expanded ? 'exit' : 'focus'), h('span', { className: 'pa-extra' }, expanded ? '退出' : '专注')), wide,
               { className: 'pa-quiet', 'aria-label': expanded ? '退出专注阅读' : '专注阅读', title: expanded ? '退出专注阅读' : '专注阅读' }))),
@@ -1986,16 +2248,24 @@ window.__ModuleLoader__.load({
           paper.pdf && !doc.layout.geometry && muted('未取得可靠的版面坐标。可查看原版，或安装支持 TSV 的 Poppler 后重新导入。'),
           doc.layout.structure && h(StructureStatus, { info: doc.layout.structure }),
           paper.truncated && muted('导读只使用已提取的前 10 万字符。'),
-          tick('使用当前会话模型整理导读、讨论和翻译', state.ai, ai => settings({ ai })),
-          muted('短文一次翻译，长文按章节连续翻译，可能产生模型费用。译文保存在本机。'),
-          tick('自动记录后续问答', state.record, toggleRecord),
-          tick('提到新 arXiv 论文时自动切换', state.auto, auto => settings({ auto })),
-          muted('暂停记录时不自动切换。关闭侧栏后仍按此设置记录。'),
+          h(models.Scope, { value: state.scope, change: scope => settings({ scope }) }),
+          state.record && line(state.noteAI ? muted('自动整理 · ' + state.noteModel + ' · 剩余 ' + state.allowance + ' 次') :
+            muted('后续问答仅保存在本地'),
+            state.noteAI ? tag('停止自动整理', () => send({ action: 'stop-notes', paper: paper.id })) :
+              tag('开启模型整理', () => send({ action: 'enable-notes', paper: paper.id }))),
+          noteJobs > 0 && line(muted('笔记整理中 · 含排队 ' + noteJobs + ' 条'),
+            !state.noteAI && tag('停止笔记整理', () => send({ action: 'stop-notes', paper: paper.id }))),
+          state.guiding && line(muted('正在生成导读'), tag('停止导读', () => send({ action: 'stop-guide', paper: paper.id }))),
+          state.record && tick('提到新 arXiv 论文时自动切换', state.auto, auto => settings({ auto })),
           tick('下次导入 arXiv 时智能解析', state.smart, smart => settings({ smart })),
-          state.ai && btn('重新生成导读', () => send({ action: 'analyze', paper: paper.id }), { disabled: state.busy > 0 })),
+          line(btn(guide.fallback ? '生成导读' : '重新生成导读', () => send({ action: 'analyze', paper: paper.id }), { disabled: state.guiding }),
+            btn('模型用量', () => request({ action: 'usage' })),
+            models.active(state) && tag('停止全部模型任务', () => send({ action: 'stop-models', paper: paper.id })))),
+        requested && h(models.ModelDialog, { input: requested, state, api, send: dispatch,
+          close: () => request(null), ui: { icon, btn, muted } }),
         tab !== 'source' && navigation,
         h(ReadingPane, { state, doc, send, active: tab === 'source', navigation: tab === 'source' && navigation, mode, setMode, size, setSize, warm, setWarm, wide: expanded,
-          ask, take, target, settings, fail, flash, editAnnotation, listAnnotations: () => go('notes'),
+          ask, take, target, settings, fail, flash, toolkit, editAnnotation, listAnnotations: () => go('notes'),
           immersion: { quiet, reveal: () => setImmersion('tools'), exit } }),
         annotation && h(AnnotationEditor, { entry: annotation.entry, close: () => setAnnotation(null), save: async data => {
           if (!await send({ ...data, action: 'annotate', paper: paper.id })) return false
@@ -2004,8 +2274,11 @@ window.__ModuleLoader__.load({
           flash(data.remove ? '批注已删除。' : '批注已保存，可在「笔记」中查看。')
           return true
         } }),
-        tab !== 'source' && h('div', { className: 'pa-essay', ref: top, style: { '--reading-size': size + 'px' } },
-          h('section', null, h('h2', null, paper.title), tab === 'notes' ? notesPanel() : guidePanel())))
+        // Keep the steps, disclosure state, and quiz answers mounted during source checks.
+        visitedGuide && h('div', { className: 'pa-essay pa-guide', ref: top, hidden: tab !== 'guide', style: { '--reading-size': size + 'px' } },
+          h('section', { key: guide.overview }, h('h2', null, paper.title), guidePanel())),
+        tab === 'notes' && h('div', { className: 'pa-essay', style: { '--reading-size': size + 'px' } },
+          h('section', null, h('h2', null, paper.title), notesPanel())))
     }
 
     function apply(ctx) {

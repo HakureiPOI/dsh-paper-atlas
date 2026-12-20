@@ -85,14 +85,8 @@ window.__ModuleLoader__.load({
           running ? row(muted(state.translation.refreshTerms ? '正在更新相关译文…' : '翻译进行中，暂停后可以编辑。'),
             btn('暂停翻译', () => send({ ...target, action: 'pause-translation' }), { disabled: working })) :
             !!conflicts && h('div', { className: 'pa-notice' },
-              row(conflicts + ' 段已有译文未使用指定译法。', confirm === 'apply' ?
-                row(cancel(), btn('确认更新', () => {
-                  ask('')
-                  send({ ...target, action: 'translate-article', refreshTerms: true })
-                }, { disabled: !state.ai || disabled })) :
-                btn('更新相关译文', () => ask('apply'), { disabled: !state.ai || disabled })),
-              !state.ai ? muted('请先在伴读设置中开启会话模型。') :
-                confirm === 'apply' && muted('仅重译受影响的段落，可能产生模型费用。全部成功后替换旧译文。'),
+              row(conflicts + ' 段已有译文未使用指定译法。', btn('更新相关译文', () =>
+                send({ ...target, action: 'translate-article', refreshTerms: true }), { disabled })),
               state.translation?.refreshTerms && state.translation.error),
           h('div', { className: 'pa-term-caption' }, '已指定 · ' + approved.length + ' / 80',
             h('input', { type: 'search', value: filter, 'aria-label': '筛选术语', placeholder: '筛选术语',
