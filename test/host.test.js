@@ -718,3 +718,24 @@ test('a 0.2 notebook is re-indexed on demand, old pairs are matched by text not 
   assert.equal((await api('image', { paper, page: 1 })).height, 1900)
   await api('image', { paper, page: 10 }, 400)
 })
+
+test('opening an existing 0.4 PDF indexes links without invalidating translations or changing the layout', withPdf, async t => {
+  const { api, home, reopen } = mount(t)
+  const data = readFileSync(new URL('../scripts/fixture/references.pdf', import.meta.url)).toString('base64')
+  const { doc } = await api('open', { kind: 'pdf', data, ai: false })
+  const root = join(home, 'paper-atlas')
+  const file = join(root, readdirSync(root)[0], doc.paper.id, 'state.json')
+  delete doc.layout.pdfLinks
+  doc.translated = true
+  doc.translations = { 1: [null, null, null, { source: 'en', en: doc.layout.pages[0].rows[3].text, zh: '如图 1 所示。' }] }
+  writeFileSync(file, JSON.stringify(doc))
+  reopen()
+  const state = await api('state')
+  assert.equal(state.doc.translated, true)
+  assert.deepEqual(state.doc.layout.pages, doc.layout.pages)
+  assert.deepEqual(state.doc.translations, doc.translations)
+  assert.ok(Array.isArray(state.doc.layout.pdfLinks))
+  assert.deepEqual(state.references.links['1-3'].zh[0].targets, ['2-2'])
+  assert.equal((await api('state', { since: state.version })).references, undefined)
+  assert.equal((await api('state', { summary: true })).references, undefined)
+})

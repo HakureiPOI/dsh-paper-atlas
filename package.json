@@ -1,6 +1,6 @@
 {
   "name": "dsh-paper-atlas",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Paper Atlas · DSH 连续 PDF 阅读、章节大纲、中英双语伴读与讨论笔记",
   "type": "module",
   "main": "./index.js",
@@ -9,7 +9,7 @@
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "client.js", "lib", "cordis.patch.yml", "README.md", "examples", "scripts/fixture/lora.pdf", "scripts/fixture/lora.txt", "scripts/fixture/technical.pdf"],
+  "files": ["index.js", "client.js", "client.*.js", "lib", "cordis.patch.yml", "README.md", "examples", "scripts/fixture/lora.pdf", "scripts/fixture/lora.txt", "scripts/fixture/technical.pdf", "scripts/fixture/references.pdf"],
   "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": ">=0.3.0-rc.4 <0.4.0-0" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
@@ -26,7 +26,7 @@
   "scripts": {
     "test": "node --test --test-isolation=none test/*.test.js",
     "test:web": "node scripts/smoke.cjs",
-    "check": "node --check client.js && node --check index.js && node --check scripts/dev.js && node --check scripts/smoke.cjs && npm test",
+    "check": "node --check client.js && node --check client.history.js && node --check client.preview.js && node --check client.index.js && node --check client.pin.js && node --check index.js && node --check scripts/dev.js && node --check scripts/smoke.cjs && node --check scripts/reader-smoke.cjs && npm test",
     "dev": "node scripts/dev.js",
     "demo": "node scripts/dev.js --patch scripts/fixture/workspace.yml"
   }

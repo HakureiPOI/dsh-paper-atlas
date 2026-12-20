@@ -51,12 +51,18 @@ async function run() {
     const panel = page.locator('.paper-atlas')
     await panel.getByText('Paper Atlas', { exact: true }).waitFor()
     assert.equal(await panel.getByLabel('arXiv 链接或编号', { exact: true }).inputValue(), '2106.09685')
-    await click('粘贴正文')
-    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8').replace('\n\n方法', '\f方法'))
-    await click('开始伴读')
     const snapshot = async name => {
       if (process.env.PAPER_ATLAS_SCREENSHOTS) await page.screenshot({ path: join(process.env.PAPER_ATLAS_SCREENSHOTS, name + '.png') })
     }
+    const checkReader = () => require('./reader-smoke.cjs')({ page, panel, click, snapshot, requests })
+    if (process.env.PAPER_ATLAS_READER_ONLY) {
+      await checkReader()
+      assert.deepEqual(errors, [])
+      return console.log('DSH 阅读器交互通过。')
+    }
+    await click('粘贴正文')
+    await panel.getByLabel('论文正文', { exact: true }).fill(readFileSync('scripts/fixture/lora.txt', 'utf8').replace('\n\n方法', '\f方法'))
+    await click('开始伴读')
     const english = panel.locator('.pa-reading').getByText(/How does LoRA reduce the number of trainable parameters/).first()
     const chinese = panel.locator('.pa-reading').getByText(/LoRA 如何减少微调参数/).first()
     await chinese.waitFor()
@@ -69,8 +75,23 @@ async function run() {
     await panel.locator('.pa-toc-item').filter({ hasText: 'Calculation' }).click()
     assert.equal(await panel.getByLabel('选择页码').inputValue(), '2')
     await panel.locator('.pa-reading[data-page="2"] .is-current').waitFor()
+    const pageNo = panel.getByLabel('选择页码')
+    await panel.getByRole('button', { name: '收藏当前位置' }).click()
+    await panel.getByRole('button', { name: '后退', exact: true }).click()
+    assert.equal(await pageNo.inputValue(), '1')
+    await page.keyboard.press('Alt+ArrowRight')
+    await page.waitForFunction(() => document.querySelector('.pa-pager select').value === '2')
+    assert.ok(await panel.getByRole('button', { name: '前进', exact: true }).isDisabled())
     await panel.locator('.pa-text-view').evaluate(view => { view.scrollTop = 0 })
     await page.waitForFunction(() => document.querySelector('.pa-pager select').value === '1')
+    await panel.getByRole('button', { name: '文章大纲' }).click()
+    await panel.getByRole('button', { name: '书签', exact: true }).click()
+    await panel.locator('.pa-bookmarks .pa-toc-item').first().click()
+    assert.equal(await pageNo.inputValue(), '2')
+    await panel.getByRole('button', { name: '后退', exact: true }).click()
+    assert.equal(await pageNo.inputValue(), '1')
+    await panel.getByRole('button', { name: '下一页', exact: true }).click()
+    assert.ok(await panel.getByRole('button', { name: '前进', exact: true }).isDisabled())
     await click('英文')
     assert.equal(await chinese.count(), 0)
     await click('中文')
@@ -212,6 +233,8 @@ async function run() {
     await panel.locator('math msup').waitFor()
     assert.match(await panel.locator('.is-formal pre').innerText(), /<day> ::= rain/)
     await snapshot('typeset')
+    await click('换一篇')
+    await checkReader()
     assert.deepEqual(errors, [])
     if (process.env.PAPER_ATLAS_EXAMPLES) {
       for (const ext of ['md', 'html']) {
@@ -219,10 +242,13 @@ async function run() {
         copyFileSync(join(output, file), join(process.env.PAPER_ATLAS_EXAMPLES, file))
       }
     }
-    console.log('DSH Web 连续滚动、跨页翻译、段落高亮、原图、大纲、双语切换、专注阅读、自测、自动记录和离线导出通过。')
+    console.log('DSH Web 连续阅读、翻译、记录、离线导出、历史、书签、引用、预览、图表导航和固定窗口通过。')
   } catch (error) {
     const tab = browser.contexts()[0]?.pages()[0]
-    if (tab) console.error(redact((await tab.locator('body').innerText()).slice(-800)))
+    if (tab) {
+      console.error(redact((await tab.locator('body').innerText()).slice(-500)))
+      if (process.env.PAPER_ATLAS_SCREENSHOTS) await tab.screenshot({ path: join(process.env.PAPER_ATLAS_SCREENSHOTS, 'error.png') })
+    }
     throw error
   } finally {
     await browser.close()
