@@ -461,3 +461,12 @@ test('skips original crops and notation, preserves inline formulae and repairs c
   assert.equal(result[1].at(-2).en, source)
   assert.equal(result[1].at(-2).zh, '依次写出 $f(x)$、\\(g(y)\\)、\\[z^2\\] 和 `array[k]`。')
 })
+
+test('a short repair restarting sparse ids cannot checkpoint a shifted paragraph', async () => {
+  const ctx = host(s => ctx.requests.length === 1 ? translated([s[0], s[2], s[4]]) :
+    [{ id: 0, text: '错位甲' }, { id: 1, text: '错位乙' }])
+  const events = []
+  await assert.rejects(article(ctx, prosePages(6), { onProgress: e => events.push(e) }), /3 段未完成.*重排/)
+  assert.deepEqual(ctx.requests[1].input.segments.map(s => s.id), [1, 3, 5])
+  assert.equal(events.at(-1).translations[7][1], null)
+})
